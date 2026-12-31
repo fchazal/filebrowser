@@ -517,6 +517,7 @@ func PrepForFrontend(u users.User) users.User {
 		u.PasskeyCredentials[i].PublicKeyAlg = 0
 		u.PasskeyCredentials[i].AttestationObj = ""
 	}
+	u.FrontendUser.PasskeyCredentials = u.PasskeyCredentials // the outer field hides the one that is sent
 	return u
 }
 

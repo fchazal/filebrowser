@@ -225,9 +225,6 @@ func loginHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, erro
 	if passwordUser && enforcedOtp && missingOtp {
 		return http.StatusForbidden, errors.ErrNoTotpConfigured
 	}
-	if d.User.HasPasskeyMFA() && d.User.TOTPSecret == "" {
-		return http.StatusForbidden, errors.ErrPasskeyMFARequired
-	}
 	if passwordUser && d.User.RequirePasswordChange {
 		return http.StatusForbidden, errors.ErrPasswordChangeRequired
 	}

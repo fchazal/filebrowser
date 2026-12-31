@@ -33,6 +33,7 @@ A web app close to Google Drive, in one container. It shows the folders you alre
 - **Connect other programs:** WebDAV, with one password per device and no end date.
 - **Install it:** on a computer or a phone, Files opens in its own window, like any app.
 - **Make it yours:** name, icon, accent color, light or dark.
+- **Sign in** with a password, or with a passkey: your fingerprint, your face or a security key, without typing anything.
 - **Your account:** name, user name, password, photo, passkeys, and two-step verification.
 - **Administration:** users, groups, folder access, limits, shared links, activity, WebDAV and OnlyOffice, on simple pages.
 - **Stay in sync with the disk:** a file added over Samba or SSH appears by itself within seconds.
@@ -126,6 +127,8 @@ To reach Files from outside, put it behind a reverse proxy with HTTPS. Every oth
 
 > [!NOTE]
 > With `readOnly: true` in the settings of a source, everything that changes files disappears from the interface.
+
+To sign in without a password, open Files over HTTPS and add a passkey in **Settings > Account**. The password still works.
 
 To install Files as an app, open it over HTTPS, then choose **Install the app** in the menu of your account. On an
 iPhone, use **Add to Home Screen** in the share menu of Safari.

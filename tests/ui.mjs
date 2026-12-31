@@ -79,6 +79,18 @@ part('admin', async () => {
   await T('access key without an end date', async () => { await set('keys'); await p.click('[data-do=add]'); await p.fill('#dlg [name=name]', 'forever'); await p.selectOption('#dlg [name=days]', '36500'); await p.click('#dlg .f'); await p.waitForSelector('#dlg [aria-label=Key]'); await p.click('#dlg footer button'); yes(/No end date/.test(await p.textContent('.sr:has-text("forever")')), 'date'); });
   for (const [W, H] of [[390, 800], [820, 1100]]) await T(`nothing overflows at ${W}`, async () => { await p.setViewportSize({ width: W, height: H }); for (const s of ['site', 'webdav', 'storage', 'users']) { await set(s); eq(await p.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, document.getElementById('set').scrollWidth <= document.getElementById('set').clientWidth + 1]), [true, true], s); } await p.setViewportSize({ width: 1440, height: 860 }); });
   await T('sign out', async () => { await dir('/'); await p.click('#me'); await pick('Sign out'); await p.waitForSelector('#sign'); });
+  // a passkey kept by a simulated device
+  const cdp = await p.context().newCDPSession(p), out = async () => { await dir('/'); await p.click('#me'); await pick('Sign out'); await p.waitForSelector('#pk'); }; const inside = () => p.waitForSelector('.it,#set h1'); let vk; await cdp.send('WebAuthn.enable');
+  await T('passkey: add one, with the password only', async () => {
+    vk = (await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })).authenticatorId;
+    await login(p, 'admin', 'adminadmin'); await inside(); eq(await p.evaluate(async () => (await fetch('/api/auth/webauthn/begin-register', { method: 'POST' })).status), 401);
+    await set('account'); await p.click('[data-do=passkey]'); await p.fill('#dlg [name=name]', 'Test device'); await p.fill('#dlg [name=actor]', 'adminadmin'); await p.click('#dlg .f'); await p.waitForSelector('.sr:has-text("Test device")');
+    eq((await cdp.send('WebAuthn.getCredentials', { authenticatorId: vk })).credentials.map(c => c.isResidentCredential), [true]);
+  });
+  await T('passkey: sign in without a name or a password', async () => { await out(); await p.click('#pk'); await inside(); eq(await p.evaluate(async () => (await (await fetch('/api/users?username=self')).json()).username), 'admin'); });
+  await T('passkey: refused when the device does not check its owner', async () => { await out(); await cdp.send('WebAuthn.setUserVerified', { authenticatorId: vk, isUserVerified: false }); await p.click('#pk'); await until(() => p.textContent('#sign [role=alert]'), 'no message', 70000); yes(await p.locator('#sign').isVisible(), 'signed in'); await cdp.send('WebAuthn.setUserVerified', { authenticatorId: vk, isUserVerified: true }); });
+  await T('passkey: the password still works', async () => { await p.reload(); await login(p, 'admin', 'adminadmin'); await inside(); });
+  await T('passkey: a deleted one opens nothing', async () => { await set('account'); await p.click('.sr:has-text("Test device") [data-more-set]'); await pick('Delete'); await p.fill('#dlg [name=actor]', 'adminadmin'); await p.click('#dlg .f'); await w(500); await out(); await p.click('#pk'); await until(async () => /not accepted/.test(await p.textContent('#sign [role=alert]')), 'no message'); });
 });
 
 for (const [n, fn] of Object.entries(parts)) if (!only || only === n) await fn();

@@ -133,7 +133,7 @@ auth:
       secret: ""                          # secret: Shared secret key/bytes for verifying JWT token signatures (required, eg PUBLIC KEY, RSA PUBLIC KEY, EC PUBLIC KEY, or CERTIFICATE)
       algorithm: ""                       # JWT signing algorithm (HS256, HS384, HS512, RS256, ES256). Default is "HS256"
     passkey:                              #  validate:omitempty
-      enabled: false                      # whether to enable passkey MFA
+      enabled: true                       # sign-in with a passkey, in place of the user name and password (default: true). Needs HTTPS.
       rpDisplayName: ""                   # the Relying Party display name (defaults to frontend name)
       rpId: ""                            # the Relying Party ID; if empty, auto-derived from base URL host
       rpOrigins:                          # allowed origins; if empty, auto-derived from base URL

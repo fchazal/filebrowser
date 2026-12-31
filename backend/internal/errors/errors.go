@@ -35,7 +35,6 @@ var (
 	ErrShareNotFound                    = errors.New("share not found")
 	ErrShareDisabled                    = errors.New("share is disabled")
 	ErrShareOwnerResolverUnconfigured   = errors.New("share owner resolver is not configured")
-	ErrPasskeyMFARequired   = errors.New("passkey MFA is required")
 	ErrPasskeyVerification  = errors.New("passkey verification failed")
 	ErrPasskeyNoCredential  = errors.New("no passkey credentials found for user")
 	ErrPasskeyExists        = errors.New("passkey credential already exists")
