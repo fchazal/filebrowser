@@ -548,31 +548,22 @@ func parseDefaultsFromEmbeddedYaml(embeddedYaml string) (*Settings, error) {
 	return &defaultConfig, nil
 }
 
-// embeddedGeneratedConfigYAMLCandidates lists on-disk template paths for config.generated.yaml.
-var embeddedGeneratedConfigYAMLCandidates = []string{
-	"internal/web/dist/config.generated.yaml",
-	"backend/internal/web/dist/config.generated.yaml",
-	"dist/config.generated.yaml",
-}
-
-// ReadFirstExistingFile returns the content of the first candidate path that exists and is non-empty.
-func ReadFirstExistingFile(candidates []string) (string, error) {
-	for _, path := range candidates {
-		content, err := os.ReadFile(path)
-		if err == nil && len(content) > 0 {
-			return string(content), nil
-		}
-	}
-	return "", fmt.Errorf("no readable file among %d candidate path(s)", len(candidates))
-}
-
 // readEmbeddedYaml attempts to read the embedded config.generated.yaml file
 func readEmbeddedYaml() (string, error) {
-	content, err := ReadFirstExistingFile(embeddedGeneratedConfigYAMLCandidates)
+	// Try to read from the relative path that should work when the binary includes embedded files
+	embeddedContent, err := os.ReadFile("internal/web/dist/config.generated.yaml")
 	if err != nil {
-		return "", fmt.Errorf("could not read embedded YAML from any path: %w", err)
+		// Try alternative path
+		embeddedContent, err = os.ReadFile("backend/internal/web/dist/config.generated.yaml")
+		if err != nil {
+			// Try current directory path
+			embeddedContent, err = os.ReadFile("dist/config.generated.yaml")
+			if err != nil {
+				return "", fmt.Errorf("could not read embedded YAML from any path: %v", err)
+			}
+		}
 	}
-	return content, nil
+	return string(embeddedContent), nil
 }
 
 // BuildNode constructs a yaml.Node for any Go value, injecting comments on struct fields.
@@ -970,10 +961,10 @@ func GenerateYaml() {
 	setupAuth(true)
 	setupSources(true)
 	setupUrls()
-	setupMedia()
+	setupMedia(true)
 	setupFrontend(true)
 
-	output := "../frontend/public/config.generated.yaml" // "output YAML file"
+	output := "../ui/config.generated.yaml" // "output YAML file"
 
 	// Generate YAML with comments enabled, full config, and deprecated fields filtered
 	// Use multi-directory comment parsing to get comments from all packages

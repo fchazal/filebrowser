@@ -11,7 +11,7 @@ import (
 func TestStateInit_proxyYAML_seedsDefaultsAndCreatesUser(t *testing.T) {
 	t.Setenv("FILEBROWSER_ONLYOFFICE_SECRET", "")
 	t.Setenv("FILEBROWSER_PLAYWRIGHT_TEST", "true")
-	settings.Initialize("../../../_docker/src/proxy/backend/config.yaml")
+	settings.Initialize("../../testdata/proxy/config.yaml")
 
 	dbPath := filepath.Join(t.TempDir(), "filebrowser.sqlite")
 	_, err := Initialize(dbPath)
@@ -58,7 +58,7 @@ func TestStateInit_proxyYAML_seedsDefaultsAndCreatesUser(t *testing.T) {
 func TestStateInit_jwtYAML_organizedDefaultsOnNewUser(t *testing.T) {
 	t.Setenv("FILEBROWSER_ONLYOFFICE_SECRET", "")
 	t.Setenv("FILEBROWSER_PLAYWRIGHT_TEST", "true")
-	settings.Initialize("../../../_docker/src/jwt/backend/config.yaml")
+	settings.Initialize("../../testdata/jwt/config.yaml")
 
 	dbPath := filepath.Join(t.TempDir(), "filebrowser.sqlite")
 	_, err := Initialize(dbPath)
@@ -90,7 +90,7 @@ func TestStateInit_jwtYAML_organizedDefaultsOnNewUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.DarkMode.IsDark() || !loaded.Preview.Image {
+	if !loaded.DarkMode || !loaded.Preview.Image {
 		t.Fatalf("profile fields: darkMode=%v preview.image=%v", loaded.DarkMode, loaded.Preview.Image)
 	}
 	if loaded.BackendScopes[0].Permissions.Modify != access.Modify {

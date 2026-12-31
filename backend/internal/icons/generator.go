@@ -105,7 +105,13 @@ func convertRasterToPNG(rasterData []byte, sourceExt string) ([]byte, error) {
 
 // loadFaviconSource loads and prepares the favicon source data as PNG
 // Returns PNG data ready for resizing into icon sizes
+// Custom is the icon saved from the interface, as PNG. It wins over the one of config.yaml.
+var Custom []byte
+
 func loadFaviconSource() ([]byte, error) {
+	if len(Custom) > 0 {
+		return Custom, nil
+	}
 	sourceType := determineSourceType(settings.Env.FaviconPath)
 
 	switch sourceType {
@@ -165,7 +171,7 @@ func getIconSizesToGenerate() []iconSize {
 		{192, "pwa-icon-maskable-192.png", true},
 		{512, "pwa-icon-maskable-512.png", true},
 		// Platform-specific icons
-		{180, "apple-touch-icon.png", false}, // iOS home screen (required for Apple)
+		{180, "apple-touch-icon.png", true}, // iOS home screen, which paints transparent parts in black
 	}
 }
 

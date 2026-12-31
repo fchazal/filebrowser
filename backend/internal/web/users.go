@@ -148,6 +148,7 @@ func userDeleteHandler(w http.ResponseWriter, r *http.Request, d *Context) (int,
 	if err != nil {
 		return ErrToStatus(err), err
 	}
+	state.DropFilesProfile(givenUserId)
 	activity.RecordUserMutation(r, toActor(d), activitydb.EventUserDelete, &uVal, nil)
 	return http.StatusOK, nil
 }
@@ -159,8 +160,8 @@ func userDeleteHandler(w http.ResponseWriter, r *http.Request, d *Context) (int,
 // @Accept json
 // @Produce json
 // @Param X-Password header string false "Actor's current password (URL-encoded); required for password-login actors"
-// @Param data body users.FrontendUser true "User data to create a new user"
-// @Success 201 "Created user"
+// @Param data body users.User true "User data to create a new user"
+// @Success 201 {object} users.User "Created user"
 // @Failure 400 {object} map[string]string "Bad Request"
 // @Failure 401 {object} map[string]string "Unauthorized - invalid or missing actor password when required"
 // @Failure 500 {object} map[string]string "Internal Server Error"
@@ -355,7 +356,7 @@ func verifyActorPasswordForUserActions(r *http.Request, d *Context) (int, error)
 // @Param id query string false "user ID to update"
 // @Param id query string false "usename to update"
 // @Param X-Password header string false "Actor's current password (URL-encoded); required for password-login actors when updating password or any field outside NonAdminEditable"
-// @Param data body users.FrontendUser true "User data to update"
+// @Param data body users.User true "User data to update"
 // @Success 204 "No Content - User updated successfully"
 // @Failure 400 {object} map[string]string "Bad Request"
 // @Failure 401 {object} map[string]string "Unauthorized - invalid or missing actor password when required"
@@ -453,26 +454,28 @@ func userPatchHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 		}
 	}
 
-	if state.FieldListIncludes(req.Which, "maxConcurrentTranscodes") {
-		if ceiling := settings.TranscodeMaxConcurrentPerUser(); ceiling > 0 && req.User.MaxConcurrentTranscodes > ceiling {
-			req.User.MaxConcurrentTranscodes = ceiling
-		}
-	}
-
 	err = state.UpdateUser(&req.User, req.User.Password, req.Which...)
 	if err != nil {
 		var locked settings.ErrEnforcedUserField
 		var mismatch settings.ErrEnforcedUserValueMismatch
 		var enforcedLink usersidebar.ErrEnforcedSidebarLinkRemoved
 		var enforcedTool toolaccess.ErrEnforcedToolAccess
-		var revocation state.ErrUserAPIKeyRevocation
-		if stderrors.As(err, &revocation) {
-			return http.StatusInternalServerError, err
-		}
 		if stderrors.As(err, &locked) || stderrors.As(err, &mismatch) || stderrors.As(err, &enforcedLink) || stderrors.As(err, &enforcedTool) {
 			return http.StatusForbidden, err
 		}
 		return http.StatusBadRequest, err
+	}
+
+	// Revoke all API keys if API permission was removed
+	if state.FieldListIncludes(req.Which, "permissions") && oldUser.Permissions.Api && !req.User.Permissions.Api {
+		users.EachNamedToken(oldUser.Tokens, func(_ string, tokenInfo users.AuthToken) {
+			if err := state.RevokeToken(tokenInfo.Token); err != nil {
+				logger.Errorf("Failed to revoke API key: %v", err)
+			}
+			if err := state.RemoveApiToken(tokenInfo.Token); err != nil {
+				logger.Errorf("Failed to remove api token: %v", err)
+			}
+		})
 	}
 
 	updatedUser, getErr := state.GetUserByID(req.User.ID)

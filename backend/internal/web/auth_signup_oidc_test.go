@@ -10,26 +10,21 @@ import (
 )
 
 func TestValidateOidcCallbackState(t *testing.T) {
-	origKey := settings.Config.Auth.Key
-	settings.Config.Auth.Key = "oidc-callback-state-test-key"
-	t.Cleanup(func() { settings.Config.Auth.Key = origKey })
-
 	settings.Config.Http.BaseURL = "/"
 	t.Cleanup(func() { settings.Config.Http.BaseURL = "/" })
 
-	t.Run("accepts matching legacy state and redirect cookies", func(t *testing.T) {
-		const state = "0123456789abcdef0123456789abcdef"
-		req := httptest.NewRequest("GET", "/api/auth/oidc/callback?state="+state+"&code=x", nil)
-		req.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: state})
+	t.Run("accepts matching state and redirect cookie", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/api/auth/oidc/callback?state=goodstate&code=x", nil)
+		req.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: "goodstate"})
 		req.AddCookie(&http.Cookie{Name: oidcRedirectCookieName, Value: "/files/"})
 		rec := httptest.NewRecorder()
 
-		redirect, verifier, status, err := validateOidcCallbackState(req, rec)
+		redirect, status, err := validateOidcCallbackState(req, rec)
 		if err != nil || status != 0 {
 			t.Fatalf("validateOidcCallbackState: status=%d err=%v", status, err)
 		}
-		if redirect != "/files/" || verifier != "" {
-			t.Fatalf("got redirect=%q verifier=%q, want /files/ and empty", redirect, verifier)
+		if redirect != "/files/" {
+			t.Fatalf("redirect = %q, want /files/", redirect)
 		}
 		setCookie := rec.Header().Get("Set-Cookie")
 		if !strings.Contains(setCookie, oidcStateCookieName+"=;") {
@@ -37,35 +32,14 @@ func TestValidateOidcCallbackState(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects tampered legacy state", func(t *testing.T) {
-		const state = "fedcba9876543210fedcba9876543210"
-		req := httptest.NewRequest("GET", "/api/auth/oidc/callback?state="+state+"&code=x", nil)
-		req.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: "0123456789abcdef0123456789abcdef"})
+	t.Run("rejects tampered state", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/api/auth/oidc/callback?state=tampered&code=x", nil)
+		req.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: "expected"})
 		rec := httptest.NewRecorder()
 
-		_, _, status, err := validateOidcCallbackState(req, rec)
+		_, status, err := validateOidcCallbackState(req, rec)
 		if err == nil || status != http.StatusBadRequest {
 			t.Fatalf("expected 400, got status=%d err=%v", status, err)
-		}
-		if cookies := rec.Result().Cookies(); len(cookies) != 0 {
-			t.Fatal("rejected legacy callback should not clear unrelated cookies")
-		}
-	})
-
-	t.Run("rejects pending cookie state mismatch and keeps it", func(t *testing.T) {
-		const state = "0123456789abcdef0123456789abcdef"
-		loginRec := httptest.NewRecorder()
-		setOidcPendingLogin(loginRec, httptest.NewRequest("GET", "/", nil), state, "/", "")
-		pending := findPendingCookie(loginRec.Result().Cookies())
-		req := httptest.NewRequest("GET", "/api/auth/oidc/callback?state=fedcba9876543210fedcba9876543210&code=x", nil)
-		req.AddCookie(pending)
-		rec := httptest.NewRecorder()
-		_, _, status, err := validateOidcCallbackState(req, rec)
-		if err == nil || status != http.StatusBadRequest {
-			t.Fatalf("expected 400, got status=%d err=%v", status, err)
-		}
-		if cs := pendingCookies(rec.Result().Cookies()); len(cs) != 0 {
-			t.Fatalf("pending cookie must be preserved after mismatch, got %+v", cs)
 		}
 	})
 }
@@ -108,3 +82,4 @@ func TestParseSignupCredentialsJSONMixedCaseContentType(t *testing.T) {
 		t.Fatalf("got user=%q pass=%q", user, pass)
 	}
 }
+

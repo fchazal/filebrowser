@@ -90,9 +90,11 @@ func ManifestForShare(baseURL, startURL, name, description string) (PWAManifest,
 	manifest.StartURL = normalizedStart
 	manifest.Scope = shareRoot
 	manifest.ID = shareRoot
+	manifest.Shortcuts = nil
 
 	if name = sanitizeManifestText(strings.TrimSpace(name)); name != "" {
 		manifest.Name = pwaManifestName(name)
+		manifest.ShortName = manifest.Name
 	}
 	if description = sanitizeManifestText(strings.TrimSpace(description)); description != "" {
 		manifest.Description = description

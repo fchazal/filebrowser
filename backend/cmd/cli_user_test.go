@@ -14,7 +14,7 @@ import (
 func setupCLIUserTest(t *testing.T) {
 	t.Helper()
 	t.Setenv("FILEBROWSER_ONLYOFFICE_SECRET", "")
-	settings.InitializeCLI("../../../_docker/src/noauth/backend/config.yaml")
+	settings.InitializeCLI("../testdata/noauth/config.yaml")
 	settings.Env.IsPlaywright = true
 
 	dbPath := filepath.Join(t.TempDir(), "filebrowser.sqlite")

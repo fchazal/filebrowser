@@ -231,7 +231,8 @@ integrations:
 	}
 	tmpFile.Close()
 
-	for b.Loop() {
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
 		Initialize(tmpFile.Name())
 	}
 }

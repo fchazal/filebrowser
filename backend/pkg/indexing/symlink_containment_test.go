@@ -200,35 +200,34 @@ func TestClearRealPathCaches_ClearsWarmEntries(t *testing.T) {
 	}
 }
 
-func TestGetRealPath_IsDirCacheMissDoesNotReturnFalseForDirectory(t *testing.T) {
-	sourceRoot := t.TempDir()
+func TestGetRealPath_ExpiredIsDirCacheIsMiss(t *testing.T) {
+	sourceRoot, _ := setupSymlinkEscapeFixture(t)
 	idx := symlinkTestIndex(sourceRoot)
-	dir := filepath.Join(sourceRoot, "user1")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 
 	realPath, isDir, err := idx.GetRealPath("/user1")
 	if err != nil {
 		t.Fatalf("warm cache: %v", err)
 	}
 	if !isDir {
-		t.Fatalf("warm lookup isDir=false, path=%q", realPath)
+		t.Fatal("expected /user1 to be a directory")
 	}
 
 	joined := realPathCacheJoinedPath(sourceRoot, "/user1")
 	key := fmt.Sprintf("realpath|scoped=%t|bound=%q|path=%q", false, "/", joined)
-	if _, ok := RealPathCache.Get(key); !ok {
-		t.Fatalf("expected RealPathCache key %q", key)
+	if cached, ok := RealPathCache.Get(key); !ok || cached == "" {
+		t.Fatal("expected RealPathCache hit after warm")
 	}
 	IsDirCache.Delete(key + ":isdir")
 
-	realPath, isDir, err = idx.GetRealPath("/user1")
+	gotPath, gotDir, err := idx.GetRealPath("/user1")
 	if err != nil {
-		t.Fatalf("after isDir cache miss: %v", err)
+		t.Fatalf("after IsDirCache miss: %v", err)
 	}
-	if !isDir {
-		t.Fatalf("directory cache miss returned isDir=false for %q", realPath)
+	if gotPath != realPath {
+		t.Fatalf("path = %q, want %q", gotPath, realPath)
+	}
+	if !gotDir {
+		t.Fatal("expired/missing IsDirCache must recompute; directory must not be treated as a file")
 	}
 }
 

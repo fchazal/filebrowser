@@ -25,7 +25,7 @@ func (failingTokenPersister) SaveHashedToken(string, uint64, bool, int64) error 
 
 func TestBackfillHashedTokensPropagatesPersistenceFailure(t *testing.T) {
 	t.Setenv("FILEBROWSER_ONLYOFFICE_SECRET", "")
-	settings.Initialize("../../../_docker/src/noauth/backend/config.yaml")
+	settings.Initialize("../../testdata/noauth/config.yaml")
 	settings.Env.IsPlaywright = true
 
 	dbPath := filepath.Join(t.TempDir(), "filebrowser.sqlite")
@@ -37,10 +37,6 @@ func TestBackfillHashedTokensPropagatesPersistenceFailure(t *testing.T) {
 	const username = "backfill-user"
 	user := &users.User{FrontendUser: users.FrontendUser{Username: username}}
 	if err := CreateUser(user, "password"); err != nil {
-		t.Fatal(err)
-	}
-	user.Permissions.Api = true
-	if err := UpdateUser(user, "", "permissions"); err != nil {
 		t.Fatal(err)
 	}
 	if err := AddUserToken(username, users.AuthToken{Name: "ci-key", Token: "raw-jwt-token"}); err != nil {
@@ -59,7 +55,7 @@ func TestBackfillHashedTokensPropagatesPersistenceFailure(t *testing.T) {
 // hashed_tokens row so strict server-side auth accepts them.
 func TestBackfillHashedTokensCoversLegacyApiKeys(t *testing.T) {
 	t.Setenv("FILEBROWSER_ONLYOFFICE_SECRET", "")
-	settings.Initialize("../../../_docker/src/noauth/backend/config.yaml")
+	settings.Initialize("../../testdata/noauth/config.yaml")
 	settings.Env.IsPlaywright = true
 
 	dbPath := filepath.Join(t.TempDir(), "filebrowser.sqlite")
@@ -108,7 +104,7 @@ func TestBackfillHashedTokensCoversLegacyApiKeys(t *testing.T) {
 // tokens dead past the grace window have their mapping removed entirely.
 func TestBackfillReconcilesLegacyTokenExpiry(t *testing.T) {
 	t.Setenv("FILEBROWSER_ONLYOFFICE_SECRET", "")
-	settings.Initialize("../../../_docker/src/noauth/backend/config.yaml")
+	settings.Initialize("../../testdata/noauth/config.yaml")
 	settings.Env.IsPlaywright = true
 
 	dbPath := filepath.Join(t.TempDir(), "filebrowser.sqlite")

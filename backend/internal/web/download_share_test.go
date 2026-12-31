@@ -31,7 +31,6 @@ func setupShareArchiveDownloadTest(t *testing.T) (sourceRoot string, sourceName 
 		t.Fatal(err)
 	}
 	app.MustWireServices(state.Default())
-	stopTranscodeManagerOnCleanup(t)
 	t.Cleanup(func() { state.Close() })
 
 	sourceRoot = t.TempDir()
@@ -61,8 +60,7 @@ func setupShareArchiveDownloadTest(t *testing.T) (sourceRoot string, sourceName 
 	owner = &users.User{
 		ID: 1,
 		FrontendUser: users.FrontendUser{
-			Username:    "owner",
-			Permissions: users.Permissions{Share: true},
+			Username: "owner",
 		},
 	}
 	if err := state.CreateUser(owner, ""); err != nil {

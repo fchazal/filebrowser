@@ -30,7 +30,6 @@ var (
 
 	// In-memory caches (authoritative at runtime after Initialize for shares/access/index; users use TTL cache)
 	sharesByHash    map[string]*share.Share
-	sharesByAlias   map[string]string   // custom alias -> internal share hash (write-through with sharesByHash)
 	sharesByPath    map[string][]string // "source:path" -> []hash
 	indexInfoByPath map[string]*dbindex.IndexInfo
 
@@ -76,14 +75,13 @@ func initialize(dbPath string) (bool, error) {
 		return existingDb, fmt.Errorf("failed to initialize share defaults settings: %w", err)
 	}
 
-	if err = InitMediaSettings(); err != nil {
-		return existingDb, fmt.Errorf("failed to initialize media settings: %w", err)
-	}
-
 	if err = InitAuthSigningKey(); err != nil {
 		return existingDb, fmt.Errorf("failed to initialize auth signing key: %w", err)
 	}
 
+	if err = InitFiles(); err != nil {
+		return existingDb, fmt.Errorf("failed to read the settings of the interface: %w", err)
+	}
 	var userCount int
 	if countErr := sqlDb.DB().QueryRow("SELECT COUNT(*) FROM users").Scan(&userCount); countErr != nil {
 		return existingDb, fmt.Errorf("failed to count users: %w", countErr)
@@ -106,7 +104,6 @@ func initialize(dbPath string) (bool, error) {
 	})
 
 	newSharesByHash := make(map[string]*share.Share)
-	newSharesByAlias := make(map[string]string)
 	newSharesByPath := make(map[string][]string)
 	sharesList, err := sqlDb.ListAllShares()
 	if err != nil {
@@ -114,9 +111,6 @@ func initialize(dbPath string) (bool, error) {
 	}
 	for _, link := range sharesList {
 		newSharesByHash[link.Hash] = link
-		if link.Alias != "" {
-			newSharesByAlias[link.Alias] = link.Hash
-		}
 		pathKey := makePathKey(link.SourcePath, link.Path)
 		newSharesByPath[pathKey] = append(newSharesByPath[pathKey], link.Hash)
 	}
@@ -199,7 +193,6 @@ func initialize(dbPath string) (bool, error) {
 	sharesMux.Lock()
 	indexMux.Lock()
 	sharesByHash = newSharesByHash
-	sharesByAlias = newSharesByAlias
 	sharesByPath = newSharesByPath
 	indexInfoByPath = newIndexInfoByPath
 	accessDb = newAccessDb

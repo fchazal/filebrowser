@@ -1,8 +1,7 @@
 package web
 
 import (
-	"bytes"
-	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,86 +9,91 @@ import (
 
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/share"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
+	liberrors "github.com/gtsteffaniak/filebrowser/backend/internal/errors"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/state"
 )
 
-const keptExpiredShareHash = "kept_expired_web_test01"
-
-func createKeptExpiredShare(t *testing.T, ownerID uint64) {
-	t.Helper()
-	past := time.Now().Add(-time.Hour).Unix()
-	link := &share.Share{
+func TestGetShareHidesKeptExpiredFromPublic(t *testing.T) {
+	owner, _, _ := setupShareAuthTestUsers(t)
+	kept := &share.Share{
 		ShareSettings: share.ShareSettings{
 			FrontendShareInfo: share.FrontendShareInfo{
-				KeepAfterExpiration: true,
 				ShareType:           "normal",
+				KeepAfterExpiration: true,
 			},
 			ShareLimits: share.ShareLimits{SourceName: "srv"},
 		},
 		ShareColumns: share.ShareColumns{
-			Hash:   keptExpiredShareHash,
+			Hash:   "kept_expired_hash",
 			Path:   "/",
-			Expire: past,
+			Expire: time.Now().Unix() - 60,
 		},
 		SourcePath: "/srv",
-		UserID:     ownerID,
+		UserID:     owner.ID,
 		Version:    1,
 	}
-	if err := state.CreateShare(link); err != nil {
+	if err := state.CreateShare(kept); err != nil {
 		t.Fatalf("CreateShare: %v", err)
 	}
-}
 
-func TestShareInfoHandler_RejectsKeptExpiredShare(t *testing.T) {
-	owner, _, _ := setupShareAuthTestUsers(t)
-	createKeptExpiredShare(t, owner.ID)
-
-	req := httptest.NewRequest(http.MethodGet, "/public/api/share/info?hash="+keptExpiredShareHash, nil)
-	rec := httptest.NewRecorder()
-	status, err := shareInfoHandler(rec, req, &Context{User: &users.User{
-		FrontendUser: users.FrontendUser{Username: users.AnonymousUserName},
-	}})
-	if status != http.StatusNotFound {
-		t.Fatalf("expected 404, got status=%d err=%v", status, err)
+	_, err := state.GetShare("kept_expired_hash")
+	if !errors.Is(err, liberrors.ErrShareDisabled) {
+		t.Fatalf("GetShare err = %v, want ErrShareDisabled", err)
 	}
-}
 
-func TestSharePostUpdate_OwnerCanExtendKeptExpiredShare(t *testing.T) {
-	owner, _, _ := setupShareAuthTestUsers(t)
-	createKeptExpiredShare(t, owner.ID)
-
-	const hour = int64(time.Hour / time.Second)
-	before := time.Now().Unix()
-	raw, err := json.Marshal(map[string]interface{}{
-		"hash":    keptExpiredShareHash,
-		"expires": "2",
-		"unit":    "hours",
-	})
+	managed, err := state.GetShareForManagement("kept_expired_hash")
 	if err != nil {
-		t.Fatalf("marshal: %v", err)
+		t.Fatalf("GetShareForManagement: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/share", bytes.NewReader(raw))
+	if managed.Hash != "kept_expired_hash" {
+		t.Fatalf("management hash = %q", managed.Hash)
+	}
+
 	rec := httptest.NewRecorder()
-	status, err := sharePostHandler(rec, req, &Context{User: owner})
-	after := time.Now().Unix()
+	req := httptest.NewRequest(http.MethodGet, "/public/api/resources?hash=kept_expired_hash&path=/", http.NoBody)
+	withHashFile(publicGetResourceHandler)(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("public GET kept-expired: status = %d, want 404", rec.Code)
+	}
+
+	status, err := shareDeleteHandler(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/api/share?hash=kept_expired_hash", nil), &Context{User: owner})
 	if status != http.StatusOK {
-		t.Fatalf("owner extend: expected 200, got status=%d err=%v", status, err)
+		t.Fatalf("owner delete kept-expired: status=%d err=%v", status, err)
+	}
+}
+
+func TestGetShareHidesWhenOwnerLosesSharePermission(t *testing.T) {
+	owner, _, _ := setupShareAuthTestUsers(t)
+	createVictimShare(t, owner.ID)
+
+	if err := state.UpdateUser(&users.User{
+		ID: owner.ID,
+		FrontendUser: users.FrontendUser{
+			Permissions: users.Permissions{Share: false},
+		},
+	}, "", "permissions"); err != nil {
+		t.Fatalf("UpdateUser: %v", err)
 	}
 
-	got, err := state.GetShare(keptExpiredShareHash)
-	if err != nil {
-		t.Fatalf("GetShare after extend: %v", err)
-	}
-	if got.Expire < before+2*hour || got.Expire > after+2*hour {
-		t.Fatalf("Expire=%d want within [%d, %d]", got.Expire, before+2*hour, after+2*hour)
+	_, err := state.GetShare(victimShareHash)
+	if !errors.Is(err, liberrors.ErrShareDisabled) {
+		t.Fatalf("GetShare after revoked share perm: %v", err)
 	}
 
-	infoReq := httptest.NewRequest(http.MethodGet, "/public/api/share/info?hash="+keptExpiredShareHash, nil)
-	infoRec := httptest.NewRecorder()
-	infoStatus, infoErr := shareInfoHandler(infoRec, infoReq, &Context{User: &users.User{
-		FrontendUser: users.FrontendUser{Username: users.AnonymousUserName},
-	}})
-	if infoStatus != http.StatusOK {
-		t.Fatalf("public info after extend: expected 200, got status=%d err=%v", infoStatus, infoErr)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/public/api/resources?hash="+victimShareHash+"&path=/", http.NoBody)
+	withHashFile(publicGetResourceHandler)(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("public GET after revoked share perm: status = %d, want 404", rec.Code)
+	}
+
+	if _, err := state.GetShareForManagement(victimShareHash); err != nil {
+		t.Fatalf("owner/admin management lookup should still work: %v", err)
+	}
+}
+
+func TestPublicShareLookupErrMasksDisabled(t *testing.T) {
+	if !errors.Is(state.PublicShareLookupErr(liberrors.ErrShareDisabled), liberrors.ErrShareNotFound) {
+		t.Fatal("disabled shares must look like not found on public routes")
 	}
 }

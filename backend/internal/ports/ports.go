@@ -31,7 +31,6 @@ type AccessGate interface {
 // ShareReader loads share metadata for file and activity operations.
 type ShareReader interface {
 	GetShare(hash string) (share.Share, error)
-	GetShareForManagement(hash string) (share.Share, error)
 	IsShared(source, path string, userID uint64) bool
 }
 

@@ -1,7 +1,9 @@
 package icons
 
 import (
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gtsteffaniak/filebrowser/backend/pkg/settings"
 )
@@ -9,6 +11,7 @@ import (
 // PWAManifest represents the web app manifest structure
 type PWAManifest struct {
 	Name            string    `json:"name"`
+	ShortName       string    `json:"short_name"`
 	ID              string    `json:"id"`
 	Scope           string    `json:"scope"`
 	Icons           []PWAIcon `json:"icons"`
@@ -17,6 +20,14 @@ type PWAManifest struct {
 	BackgroundColor string    `json:"background_color"`
 	ThemeColor      string    `json:"theme_color"`
 	Description     string    `json:"description"`
+	// Shortcuts are offered by a long press or a right click on the icon of the installed app.
+	Shortcuts []PWAShortcut `json:"shortcuts,omitempty"`
+}
+
+// PWAShortcut is a page of the site that the installed app opens directly.
+type PWAShortcut struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 // PWAIcon represents an icon in the web app manifest
@@ -47,6 +58,8 @@ func pwaManifestName(name string) string {
 func generatePWAManifest(name, description, baseURL, themeColor, backgroundColor, pwaIcon192, pwaIcon256, pwaIcon512, pwaIconMaskable192, pwaIconMaskable512 string) PWAManifest {
 	return PWAManifest{
 		Name:            pwaManifestName(name),
+		ShortName:       pwaManifestName(name),
+		Shortcuts:       []PWAShortcut{{"My files", baseURL + "files"}, {"Recent", baseURL + "recent"}, {"Starred", baseURL + "starred"}},
 		ID:              baseURL,
 		Scope:           baseURL,
 		StartURL:        baseURL,
@@ -95,13 +108,14 @@ func generatePWAManifest(name, description, baseURL, themeColor, backgroundColor
 func InitializePWAManifest() {
 	config := &settings.Config
 	staticURL := config.Http.BaseURL + "public/static"
+	version := strconv.FormatInt(time.Now().Unix(), 10) // the icons may have changed
 	title := config.Frontend.Name
 	description := config.Frontend.Description
-	pwaIcon192 := staticURL + "/icons/pwa-icon-192.png"
-	pwaIcon256 := staticURL + "/icons/pwa-icon-256.png"
-	pwaIcon512 := staticURL + "/icons/pwa-icon-512.png"
-	pwaIconMaskable192 := staticURL + "/icons/pwa-icon-maskable-192.png"
-	pwaIconMaskable512 := staticURL + "/icons/pwa-icon-maskable-512.png"
+	pwaIcon192 := staticURL + "/icons/pwa-icon-192.png?v=" + version
+	pwaIcon256 := staticURL + "/icons/pwa-icon-256.png?v=" + version
+	pwaIcon512 := staticURL + "/icons/pwa-icon-512.png?v=" + version
+	pwaIconMaskable192 := staticURL + "/icons/pwa-icon-maskable-192.png?v=" + version
+	pwaIconMaskable512 := staticURL + "/icons/pwa-icon-maskable-512.png?v=" + version
 
 	backgroundColor := settings.DefaultBackgroundColor()
 

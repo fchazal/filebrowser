@@ -49,12 +49,6 @@ var FileInfoFasterFunc = func(opts utils.FileOptions, user *users.User) (*itemin
 
 type handleFunc = HandleFunc
 
-// uploadShareReadNotFound is the answer for read routes on an upload share. It uses the status and
-// message withHashFileHelper gives a path that does not exist, so a client cannot tell the two apart.
-func uploadShareReadNotFound() (int, error) {
-	return http.StatusNotFound, errors.ErrShareNotFound
-}
-
 // Middleware to handle file requests by hash and pass it to the handler
 func withHashFileHelper(fn handleFunc) handleFunc {
 	return withOrWithoutUserHelper(func(w http.ResponseWriter, r *http.Request, data *requestContext) (int, error) {
@@ -105,15 +99,12 @@ func withHashFileHelper(fn handleFunc) handleFunc {
 		}
 		userValue, err := state.UserForShareOwner(link)
 		if err != nil {
-			logger.Errorf("share owner lookup failed for public share hash=%s: %v", hash, err)
-			return http.StatusNotFound, errors.ErrShareNotFound
+			return http.StatusNotFound, fmt.Errorf("user for share no longer exists")
 		}
 		data.ShareUser = &userValue
-		// Re-check IsDisabled after owner resolution to catch TOCTOU scope/permission changes since GetShare.
 		if data.Share.IsDisabled() {
 			return http.StatusNotFound, state.PublicShareLookupErr(errors.ErrShareDisabled)
 		}
-		// Validate the owner snapshot used for path resolution (IsDisabled resolves the owner again).
 		if !share.OwnerAllowsPublicShareAccess(&userValue, &data.Share, source.Name) {
 			return http.StatusNotFound, state.PublicShareLookupErr(errors.ErrShareDisabled)
 		}
@@ -136,13 +127,6 @@ func withHashFileHelper(fn handleFunc) handleFunc {
 			pathWithoutUserScope = pathWithoutUserScope + "/"
 		}
 		data.IndexPath = pathWithoutUserScope
-		// Upload shares never show what is inside them. Answer these read routes here, after the
-		// share password check and before the path lookup, so no lookup error (access rules,
-		// symlinks, permissions, index errors) can tell an existing path from a missing one, and
-		// content is never read.
-		if data.Share.ShareType == "upload" && isUploadShareReadRoute(r) {
-			return uploadShareReadNotFound()
-		}
 		// Skip FileInfoFaster prefetch for performance; handlers must apply equivalent
 		// checks (access rules + GetRealPathScoped with d.Share.Path where bytes are read).
 		// TODO: align all skipped public-share routes on one bound (Share.Path) or stop
@@ -163,20 +147,21 @@ func withHashFileHelper(fn handleFunc) handleFunc {
 			Expand:                   true,
 			Content:                  getContent,
 			Metadata:                 getMetadata,
-			AlbumArt:   strings.Contains(r.URL.Path, "/preview"),
-			ShowHidden: data.Share.ShowHidden,
-			HideFileExt:              data.Share.HideFileExt,
+			AlbumArt:                 strings.Contains(r.URL.Path, "/preview"),
+			ExtractEmbeddedSubtitles: settings.Config.Integrations.Media.ExtractEmbeddedSubtitles && link.ExtractEmbeddedSubtitles,
+			ShowHidden:               link.ShowHidden,
+			HideFileExt:              link.HideFileExt,
 			FollowSymlinks:           true,
 			ShowPinnedItems:          true,
 			ShareHash:                hash,
 		}, data.ShareUser)
 		if err != nil {
 			logger.Errorf("error fetching file info for share. hash=%v path=%v error=%v", hash, path, err)
-			return ErrToStatus(err), errors.ErrShareNotFound
+			return ErrToStatus(err), fmt.Errorf("error fetching share from server")
 		}
-		file.Source = data.Share.Hash
-		file.Hash = data.Share.Hash
-		if !data.Share.EnableOnlyOffice || data.Share.DisableFileViewer || reachedDownloadsLimit {
+		file.Source = link.Hash
+		file.Hash = link.Hash
+		if !link.EnableOnlyOffice || link.DisableFileViewer || reachedDownloadsLimit {
 			file.OnlyOfficeId = ""
 		}
 		if file.Type != "directory" {
@@ -190,21 +175,6 @@ func withHashFileHelper(fn handleFunc) handleFunc {
 		// Call the next handler with the data
 		return fn(w, r, data)
 	})
-}
-
-// isUploadShareReadRoute reports whether the request is a public share read route that must
-// answer 404 for upload shares: listing, items listing, preview, text preview, raw download and lyrics.
-func isUploadShareReadRoute(r *http.Request) bool {
-	if r.Method != http.MethodGet {
-		return false
-	}
-	p := strings.TrimSuffix(r.URL.Path, "/")
-	for _, route := range []string{"/resources", "/resources/items", "/resources/preview", "/resources/preview/text", "/raw", "/media/lyrics"} {
-		if strings.HasSuffix(p, route) {
-			return true
-		}
-	}
-	return false
 }
 
 // Middleware to ensure the user is an admin
@@ -644,9 +614,13 @@ func getJwtUser(w http.ResponseWriter, r *http.Request, data *requestContext, fn
 	return fn(w, r, data)
 }
 
-// reusableSessionToken returns the request's FileBrowser session token when it
-// is valid, unexpired, and owned by the user — preferred over ExtractToken,
-// which would select a non-session JwtAuth bearer instead.
+// reusableSessionToken returns an existing FileBrowser session token carried by
+// the request when it is valid, registered, unexpired, and owned by the given
+// user. The expiry time is returned so callers can refresh the session cookie.
+// The session cookie is preferred over ExtractToken because ExtractToken would
+// otherwise select the external JwtAuth bearer (Authorization header or auth
+// query param), which is not a registered FileBrowser session and can never be
+// reused.
 func reusableSessionToken(r *http.Request, user *users.User) (string, time.Time) {
 	var existing string
 	var err error
@@ -745,10 +719,8 @@ func wrapHandler(fn handleFunc) http.HandlerFunc {
 				return
 			}
 
-			// Write the JSON error response. A client that navigated away, seeked,
-			// or closed the tab aborts the connection mid-write; that surfaces here
-			// as a socket reset and is expected, so it is not logged.
-			if _, writeErr := w.Write(errorBytes); writeErr != nil && !isClientDisconnect(r, writeErr) {
+			// Write the JSON error response
+			if _, writeErr := w.Write(errorBytes); writeErr != nil {
 				logger.Debugf("Error writing error response: %v", writeErr)
 			}
 			return
@@ -875,52 +847,9 @@ func withTimeout(timeout time.Duration, fn handleFunc) http.HandlerFunc {
 	return wrapHandler(withTimeoutHelper(timeout, fn))
 }
 
-// headAllowedRouteSuffixes are the only routes whose handlers intentionally
-// implement HEAD: the archive download probe (frontend checks MaxArchiveSize
-// before spooling) and the media stream header branch. stdlib ServeMux answers
-// HEAD on every "GET ..." pattern, so without this guard a HEAD on any other
-// GET route reaches a handler that never opted into HEAD semantics — for
-// public shares that leaked an existence oracle (GHSA-fxmc-p684-h63x, M4).
-// WebDAV is method-less mount pattern and is intentionally not matched here:
-// its HEAD handling stays with webDAVMethodPermission downstream.
-var headAllowedRouteSuffixes = []string{"/resources/download", "/media/stream"}
-
-func isHEADAllowedRoute(path string) bool {
-	p := strings.TrimSuffix(path, "/")
-	// WebDAV mounts (method-less patterns, see configureHTTPRouter) are
-	// served by the WebDAV permission layer, which handles HEAD itself; the
-	// guard must not 405 them. Match the dav segment under the configured
-	// base URL so non-root deployments exempt the right prefix.
-	rel := strings.TrimPrefix(p, settings.Config.Http.BaseURL)
-	rel = strings.TrimPrefix(rel, "/")
-	if rel == "dav" || strings.HasPrefix(rel, "dav/") {
-		return true
-	}
-	for _, suffix := range headAllowedRouteSuffixes {
-		if strings.HasSuffix(p, suffix) {
-			return true
-		}
-	}
-	return false
-}
-
-// headGuardMiddleware rejects HEAD on every route except the allow-listed
-// ones above. It installs outermost (before LoggingMiddleware) so no handler,
-// share gate, or mux pattern can be reached by an implicit HEAD.
-func headGuardMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodHead && !isHEADAllowedRoute(r.URL.Path) {
-			w.Header().Set("Allow", "GET")
-			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func muxWithMiddleware(mux *http.ServeMux) *http.ServeMux {
 	wrappedMux := http.NewServeMux()
-	wrappedMux.Handle("/", headGuardMiddleware(LoggingMiddleware(mux)))
+	wrappedMux.Handle("/", LoggingMiddleware(mux))
 	return wrappedMux
 }
 func LoggingMiddleware(next http.Handler) http.Handler {
@@ -928,17 +857,8 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 		// DEFER RECOVERY FUNCTION
 		defer func() {
 			if rcv := recover(); rcv != nil {
-				// ErrAbortHandler is the sentinel net/http panics with to abort a
-				// response whose client disconnected (e.g. ReverseProxy mid-copy).
-				// Re-panic so the server suppresses it instead of logging a crash.
-				if rcv == http.ErrAbortHandler {
-					panic(rcv)
-				}
 				method := r.Method
-				url := r.URL.Path
-				if r.URL.RawQuery != "" {
-					url += "?" + redactAccessToken(r.URL.RawQuery)
-				}
+				url := r.URL.String()
 				username := "unknown" // Default username
 
 				// Attempt to get username from ResponseWriterWrapper if it's set
@@ -979,7 +899,7 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 		// Existing logging logic for normal requests
 		fullURL := r.URL.Path
 		if r.URL.RawQuery != "" {
-			fullURL += "?" + redactAccessToken(r.URL.RawQuery)
+			fullURL += "?" + r.URL.RawQuery
 		}
 		truncUser := wrappedWriter.User
 		if truncUser == "" {
