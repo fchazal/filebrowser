@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   interface:
     name: Image and interface
@@ -15,9 +15,19 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t files .
+      - run: docker build --build-arg COMMIT=${{ github.sha }} --label org.opencontainers.image.source=https://github.com/${{ github.repository }} --label org.opencontainers.image.revision=${{ github.sha }} --label org.opencontainers.image.licenses=Apache-2.0 -t files .
       - run: npm install -g playwright && playwright install --with-deps chromium
       - run: sh tests/run.sh files
+      # The image that was checked is the one that is published.
+      - run: docker save files | gzip -1 > files.tar.gz
+        if: github.event_name == 'push'
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: image
+          path: files.tar.gz
+          compression-level: 0
+          retention-days: 1
   engine:
     name: Engine
     runs-on: ubuntu-latest
@@ -32,3 +42,24 @@ jobs:
         working-directory: backend
       - run: go test -tags mupdf ./...
         working-directory: backend
+  publish:
+    name: Publish the image
+    needs: [interface, engine]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - run: docker load < files.tar.gz
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      # "latest" follows main. The other tag never moves, to go back to an earlier version.
+      - run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          for tag in "sha-${GITHUB_SHA::7}" latest; do docker tag files "$image:$tag"; docker push "$image:$tag"; done
+          echo "Published \`$image:latest\` and \`$image:sha-${GITHUB_SHA::7}\`" >> "$GITHUB_STEP_SUMMARY"

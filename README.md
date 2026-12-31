@@ -69,8 +69,7 @@ You need Docker. Put these two files in an empty folder.
 ```yaml
 services:
   files:
-    build: https://github.com/fchazal/filebrowser.git#main
-    image: files
+    image: ghcr.io/fchazal/filebrowser:latest
     restart: unless-stopped
     user: "1000:1000"                      # the owner of your files
     ports: ["8080:8080"]
@@ -109,10 +108,15 @@ Then start it, with the password you want for `admin`:
 
 ```bash
 mkdir data
-FILES_PASSWORD='a long password' docker compose up -d --build
+FILES_PASSWORD='a long password' docker compose up -d
 ```
 
-The first build takes a few minutes, because the engine is compiled on your server.
+To update, run `docker compose pull && docker compose up -d`. Each change on `main` publishes a new image once every check
+has passed. To go back, replace `latest` with the tag of an [earlier version](https://github.com/fchazal/filebrowser/pkgs/container/filebrowser),
+such as `sha-1a2b3c4`.
+
+The image is made for 64-bit Intel and AMD computers (amd64). On another one, replace the `image` line with
+`build: https://github.com/fchazal/filebrowser.git#main` and add `--build`.
 
 Open <http://localhost:8080>. The password is only needed the first time: without a database, the container refuses to
 start rather than create an account with a known password. While `FILES_PASSWORD` is set, each start sets it again.
