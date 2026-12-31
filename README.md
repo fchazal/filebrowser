@@ -1,137 +1,159 @@
 <div align="center">
 
-  [![Codacy Badge](https://app.codacy.com/project/badge/Grade/0b548794f2ac4871a0cf7aa9ecab049f)](https://app.codacy.com/gh/gtsteffaniak/filebrowser/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
-  [![latest version](https://img.shields.io/github/v/release/gtsteffaniak/filebrowser)](https://github.com/gtsteffaniak/filebrowser/releases)
-  [![DockerHub Pulls](https://img.shields.io/docker/pulls/gtstef/filebrowser?label=latest%20Docker%20pulls)](https://hub.docker.com/r/gtstef/filebrowser)
-  [![Apache-2.0 License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+<img width="96" alt="" src="docs/images/logo.svg">
 
-  [![Donate](https://www.paypalobjects.com/en_US/i/btn/btn_donate_SM.gif)](https://github.com/gtsteffaniak/filebrowser/wiki/Q&A#is-there-a-way-to-donate-or-support-this-project)
+# Files
 
-  <img width="150" alt="FileBrowser Quantum logo" src="https://github.com/user-attachments/assets/c40b22c9-33da-47b7-bc4c-ce69bb5cc174">
-  <h3>FileBrowser Quantum</h3>
-  The best free self-hosted web-based file manager.
-  <br/><br/>
-  <img width="800" alt="FileBrowser Quantum file listing in dark mode" src="https://filebrowserquantum.com/images/generated/listing/view-mode-normal-dark.jpg">
+**Your own drive, on your own server.**
+
+An interface close to Google Drive for [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser).
+It shows the folders you already have, exactly as they are on the disk.
+
+[![License](https://img.shields.io/badge/license-Apache_2.0-0b5fc4)](LICENSE)
+[![Engine](https://img.shields.io/badge/engine-FileBrowser_Quantum_2.1.1-2fa35c)](https://github.com/gtsteffaniak/filebrowser/releases/tag/v2.1.1-stable)
+
+[Features](#features) · [Get started](#get-started) · [OnlyOffice](#documents-with-onlyoffice) · [How it works](#how-it-works)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.webp">
+  <img alt="A folder in Files: previews in the middle, the folder tree on the left, details on the right" src="docs/images/files.webp">
+</picture>
+
 </div>
 
-## Pinned
+## Features
 
-:pushpin: [Read The Official Docs](https://filebrowserquantum.com/) (currently english-only)
+- **Browse:** grid or list, folder tree, filters by type and date, details panel, light and dark.
+- **Preview:** photos, videos, music, PDF, text, and the first page of office documents.
+- **Organize:** drag and drop, also in the tree, multiple selection, stars, folder colors, undo.
+- **Upload:** files or whole folders, in pieces, so that a large file survives a slow line.
+- **Never lose a file by accident:** a trash you can restore from, and no silent overwrite when two names collide.
+- **Share:** a link, with an end date, that you can stop at any time.
+- **Edit:** Word, Excel and PowerPoint files in the browser, with OnlyOffice.
+- **Stay in sync with the disk:** a file added over Samba or SSH appears by itself within seconds.
 
-:pushpin: [v2.0.0 is now stable!](https://filebrowserquantum.com/en/docs/getting-started/v2/about/) --> See [migration support discussion](https://github.com/gtsteffaniak/filebrowser/discussions/3105)
+<table>
+  <tr>
+    <td width="50%"><img alt="Photo gallery in dark mode" src="docs/images/gallery-dark.webp"><p align="center"><b>Photos</b>, here in dark mode</p></td>
+    <td width="50%"><img alt="A photo opened full screen" src="docs/images/viewer.webp"><p align="center"><b>Viewer</b>, with the arrow keys</p></td>
+  </tr>
+  <tr>
+    <td><img alt="A Word document opened in OnlyOffice" src="docs/images/office.webp"><p align="center"><b>Documents</b>, edited in OnlyOffice</p></td>
+    <td><img alt="The share window with its link and end date" src="docs/images/share.webp"><p align="center"><b>Share links</b>, with an end date</p></td>
+  </tr>
+  <tr>
+    <td><img alt="Choosing the color of a folder" src="docs/images/colors.webp"><p align="center"><b>Folder colors</b></p></td>
+    <td><img alt="The list view in dark mode" src="docs/images/list-dark.webp"><p align="center"><b>List view</b></p></td>
+  </tr>
+</table>
 
-## About
+## Get started
 
-FileBrowser Quantum provides an easy way to access and manage your files from the web. It has a modern responsive interface that has many advanced features to manage users, access, sharing, and file preview and editing.
+You need Docker. Put these two files in an empty folder.
 
-This version is called "Quantum" because it packs tons of advanced features into a tiny and easy-to-run file. Unlike the majority of alternative options, FileBrowser Quantum is simple to install and easy to configure.
+`compose.yaml`
 
-The goal for this repo is to become the best open-source self-hosted file browsing application that exists -- **all for free**. This repo will always be free and open-source.
+```yaml
+services:
+  files:
+    build: https://github.com/fchazal/filebrowser.git#main:drive
+    image: files
+    restart: unless-stopped
+    user: "1000:1000"                      # the owner of your files
+    ports: ["8080:8080"]
+    environment:
+      FILEBROWSER_CONFIG: /home/filebrowser/config.yaml
+      FILEBROWSER_ADMIN_PASSWORD: ${FILES_PASSWORD:-}
+    volumes:
+      - ./config.yaml:/home/filebrowser/config.yaml:ro
+      - ./data:/home/filebrowser/data      # accounts, share links, thumbnails
+      - /path/to/your/files:/srv/data
+```
 
-Ready to try it out? See [Getting Started Docs](https://filebrowserquantum.com/en/docs/getting-started/).
+`config.yaml`
 
-## How its different
+```yaml
+http:
+  port: 8080
+server:
+  cacheDir: /home/filebrowser/data/cache
+  sources:
+    - path: /srv/data
+      name: Data
+      config:
+        defaultEnabled: true
+        useLogicalSize: true
+auth:
+  methods:
+    password:
+      enabled: true
+      adminUsername: admin
+frontend:
+  name: Files
+```
 
-FileBrowser Quantum is a massive fork of the file browser open-source project with the following changes:
+Then start it, with the password you want for `admin`:
 
-  1. ✅ Better source configuration - multiple sources, include/exclude rules, and [more](https://filebrowserquantum.com/en/docs/configuration/sources/)
-  2. ✅ Login support for OIDC, LDAP, JWT, password + 2FA, and proxy.
-  3. ✅ Beautiful, Responsive, and Customizable user interface.
-  4. ✅ Streamlined configuration via `config.yaml` config file.
-  5. ✅ Efficient search
-     - Real-time search results as you type.
-     - Real-time monitoring and updates in the UI.
-     - Search supports file and folder sizes, along with various filters.
-  6. ✅ Better listing browsing
-     - Thumbnails support includes **office**, **video**, and **album artwork**, and **3D models**.
-     - Faster and more responsive views with animations.
-     - **Folder sizes** are displayed and support thumbnails
-     - Navigating remembers the last scroll position.
-     - WebDAV support
-     - Granular permissions
-  7. ✅ Highly configurable and [customizable sharing options](https://filebrowserquantum.com/en/docs/shares/options/)
-     - share expiration time
-     - users who can access share (including anonymous)
-     - styling and themes
-     - file viewing, editing, and uploading permissions
-  8. ✅ Access control that can be scoped to user or group and source path.
-  9. ✅ Developer API support
-     - Ability to create long-lived API Tokens.
-     - A helpful Swagger page is available at `/swagger` endpoint for API enabled users.
+```bash
+mkdir data
+FILES_PASSWORD='a long password' docker compose up -d --build
+```
 
-Notable features that this fork *does not* have (removed):
- - ❌ shell commands are completely removed and will not be returned.
+Open <http://localhost:8080>. The password is only needed the first time: without a database, the container refuses to
+start rather than create an account with a known password. While `FILES_PASSWORD` is set, each start sets it again.
 
-FileBrowser Quantum differs significantly from the original version. Many of these changes required a significant overhaul. Creating a fork was a necessary process to make the program better. There have been many growing pains, but a stable release is planned and coming soon.
+To reach Files from outside, put it behind a reverse proxy with HTTPS. Every other setting is described in the
+[FileBrowser Quantum documentation](https://filebrowserquantum.com/).
 
-## The UI
+> [!NOTE]
+> With `readOnly: true` in the settings of a source, everything that changes files disappears from the interface.
 
-The UI has a simple three-component navigation system:
+## Documents with OnlyOffice
 
-  1. (Left) Multi-action button with slide-out panel.
-  2. (Middle) The powerful search bar / title
-  3. (Right) The view change toggle / overflow menu
+Run the [OnlyOffice document server](https://hub.docker.com/r/onlyoffice/documentserver) next to Files with a
+`JWT_SECRET`, then add this to `config.yaml`:
 
-All other functions are moved either into the action menu or pop-up menus.
-If the action does not depend on context, it will exist in the slide-out
-action panel. If the action is available based on context, it will show up as
-a pop-up menu.
+```yaml
+integrations:
+  office:
+    url: https://office.example.com        # as seen from your browser
+    internalUrl: http://office             # as seen from Files
+    secret: the-same-secret
+```
 
-<img width="1200" height="750" alt="Aug-07-2026 14-54-55" src="https://github.com/user-attachments/assets/fd1c1747-f30f-4e21-b991-f45744416d7e" />
+Under `http`, also set `internalUrl` to the address of Files as seen from OnlyOffice, for example `http://files:8080`.
+If both are on a private network, OnlyOffice needs `ALLOW_PRIVATE_IP_ADDRESS=true`.
+Documents then open in their own tab, and the **New** button offers a document, a spreadsheet and a presentation.
 
-## Official Docs
+## How it works
 
-See the [Official Docs](https://filebrowserquantum.com/). Contributions are welcome and encouraged! See [FilebrowserDocs Github](https://github.com/quantumx-apps/filebrowserDocs).
+The engine is FileBrowser Quantum, unchanged. Everything we add is in [`drive/`](drive), as plain JavaScript and CSS
+on top of the official image, with no build step.
 
-## Comparison Chart
-Application Name | <img width="48" alt="" src="https://github.com/user-attachments/assets/c40b22c9-33da-47b7-bc4c-ce69bb5cc174" > Quantum | <img width="48" alt="" src="https://github.com/filebrowser/filebrowser/blob/master/frontend/public/img/logo.svg" > Filebrowser | <img width="48" alt="" src="https://github.com/mickael-kerjean/filestash/blob/master/public/assets/logo/app_icon.png?raw=true" > Filestash | <img width="48" alt="" src="https://avatars.githubusercontent.com/u/19211038?s=200&v=4" >  Nextcloud | <img width="48" alt="" src="https://cdn.iconscout.com/icon/free/png-256/free-google-drive-logo-icon-svg-download-png-2476481.png" > Google_Drive | <img width="48" alt="" src="https://avatars.githubusercontent.com/u/6422152?v=4" > FileRun
---- | --- | --- | --- | --- | --- | --- |
-Filesystem support            | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
-Linux                         | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
-Windows                       | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-Mac                           | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-Self hostable                 | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
-Has Stable Release?           | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-S3 support                    | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
-webdav support                | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ |
-FTP support                   | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
-Dedicated docs site?          | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-Multiple sources at once      | ✅ | ❌ | ✅ | ✅ | ❌ | ✅ |
-Docker image size             | 180 MB (with ffmpeg) | 31 MB  | 240 MB (main image) | 250 MB | ❌ | > 2 GB |
-Min. Memory Requirements      | 512 MB | 128 MB | 128 MB (main image) | 512 MB | ❌ | 512 MB   |
-has standalone binary         | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
-price                         | free | free | free | free tier | free tier | $99+ |
-rich media preview            | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-Upload files from the web?    | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-Advanced Search?              | ✅ | ❌ | ✅ | configurable | ✅ | ✅ |
-Indexed Search?               | ✅ | ❌ | ✅ | configurable | ✅ | ✅ |
-Content-aware search?         | ❌ | ❌ | ✅ | configurable | ✅ | ✅ |
-Custom job support            | :construction: | ✅ | ✅ | ✅ | ❌ | ✅ |
-Multiple users                | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-Single sign-on support        | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-LDAP sign-on support          | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-Long-live API key support     | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-API documentation page        | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-Mobile App                    | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ |
-open source?                  | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-tags support                  | :construction: | ❌ | ✅ | ✅ | ❌ | ✅ |
-shareable web links?          | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-Event-based notifications     | :construction: | ❌ | ✅ | ❌ | ❌ | ✅ |
-Metrics                       | :construction: | ❌ | ✅ | ✅ | ❌ | ❌ |
-file space quotas             | ✅ | ❌ | ✅ | ❌ | ✅ | ✅ |
-text-based files editor       | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-Office file support           | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-Office file previews          | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-Themes                        | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
-Branding support              | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-activity log                  | ✅ | ❌ | ✅ | ✅ | ✅ | ✅
-Comments support              | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
-trash support                 | :construction: | ❌ | ✅ | ✅ | ✅ | ✅ |
-Starred/pinned files          | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-Chromecast support            | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
-Share collections of files    | :construction: | ❌ | ❌ | ❌ | ❌ | ✅ |
-Can archive selected files    | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-Can browse archive files      | :construction: | ❌ | ✅ | ❌ | ❌ | ✅ |
-Can convert documents         | :construction: | ❌ | ✅ | ❌ | ❌ | ✅ |
-Can convert videos            | :construction: | ❌ | ✅ | ❌ | ❌ | ❌ |
-Can convert photos            | :construction: | ❌ | ✅ | ❌ | ❌ | ❌ |
+| What | Where |
+| --- | --- |
+| Your files | where they are, never renamed or moved to a private format |
+| Trash, stars, folder colors | in a hidden folder, `.files/`, at the root of your files |
+| Accounts, share links, thumbnails | in the `data` folder of the container |
+
+Settings, tools and the pages behind share links keep the original interface. To open it anywhere else, use
+**Original interface** in the account menu.
+
+**Good to know**
+
+- The trash is never emptied automatically.
+- A file deleted over Samba, WebDAV or SSH does not go through this trash.
+- If a folder inside your files is another disk, list it in `DISKS`, at the top of
+  [`drive/ui/app.js`](drive/ui/app.js): it then has its own trash, and deleting a film does not copy it.
+- The interface is in English and designed for a computer first.
+
+To follow a new version of the engine, see [`drive/README.md`](drive/README.md).
+
+## Credits
+
+Files exists thanks to [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) by Graham Steffaniak and its
+contributors, itself a fork of [File Browser](https://github.com/filebrowser/filebrowser). This fork is independent from
+both, and from Google. If you find a problem in the engine, please report it upstream; for the interface, open an issue
+here.
+
+Licensed under [Apache 2.0](LICENSE). Font: [Mulish](https://github.com/googlefonts/mulish), SIL Open Font License.
