@@ -9,7 +9,10 @@ ADD https://codeload.github.com/gtsteffaniak/filebrowser/tar.gz/$COMMIT /src.tgz
 RUN tar xzf /src.tgz --strip-components=1 filebrowser-$COMMIT/backend
 COPY engine/ /engine/
 RUN sh /engine/apply.sh backend
-RUN cd backend && CGO_ENABLED=0 go build -trimpath -tags analytics -ldflags="-w -s \
+# Same options as the original image: "mupdf" draws the first page of PDF, office and text files, and needs a C compiler.
+RUN apk add --no-cache gcc musl-dev
+RUN cd backend && go mod download && go run ./scripts/setup-gofitz-cgo
+RUN cd backend && CGO_ENABLED=1 go build -trimpath -tags analytics,mupdf,musl -ldflags="-w -s \
   -X github.com/gtsteffaniak/filebrowser/backend/internal/version.Version=$VERSION \
   -X github.com/gtsteffaniak/filebrowser/backend/internal/version.CommitSHA=$COMMIT" -o /filebrowser .
 
