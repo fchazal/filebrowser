@@ -9,7 +9,7 @@ import (
 )
 
 func TestUpdateFolderSizesIfChangedBindsAllParameters(t *testing.T) {
-	restore := pushTestIndexConfig(t, t.TempDir(), testIndexSQLConfigNoFTS(settings.IndexStartupIntegrityOff))
+	restore := pushTestIndexConfig(t, t.TempDir(), testIndexSQLConfig(settings.IndexStartupIntegrityOff))
 	t.Cleanup(restore)
 	db, _, err := NewIndexDB("folder_sizes", "OFF", 1000, 8, false)
 	require.NoError(t, err)

@@ -17,22 +17,14 @@ import (
 
 func setupPutQuotaTest(t *testing.T) string {
 	t.Helper()
-	return setupPutQuotaTestAt(t, filepath.Join(t.TempDir(), "downloads"))
-}
-
-func setupPutQuotaTestAt(t *testing.T, downloadsPath string) string {
-	t.Helper()
 	lockWebGlobals(t)
-	if err := os.MkdirAll(downloadsPath, 0755); err != nil {
-		t.Fatal(err)
-	}
+	downloadsPath := filepath.Join(t.TempDir(), "downloads")
 
 	dbPath := filepath.Join(t.TempDir(), "quota-http-test.sqlite")
 	if _, err := state.Initialize(dbPath); err != nil {
 		t.Fatal(err)
 	}
 	app.MustWireServices(state.Default())
-	stopTranscodeManagerOnCleanup(t)
 	t.Cleanup(func() {
 		state.Close()
 	})

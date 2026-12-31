@@ -75,8 +75,6 @@ type HashedTokenInfo struct {
 // still carrying the previous cookie must not 401 during rotation.
 const BearerTokenGrace = 2 * time.Minute
 
-const retainedApiTokenRevocation int64 = -1
-
 // TokenExpiryUnix extracts the exp claim of a bearer JWT without verifying the
 // signature; the value is only used for expiry bookkeeping and tokens are
 // verified on the auth path. Returns 0 for non-JWT strings or tokens without
@@ -104,7 +102,7 @@ type Storage struct {
 	mux           sync.RWMutex
 	AllRules      SourceRuleMap              // AllRules[sourcePath][indexPath] - in-memory authoritative state
 	Groups        GroupMap                   // key: group name, value: set of usernames - in-memory authoritative state
-	RevokedTokens map[string]int64           // token hash → revocation unix time (0 = immediate, -1 = retained API token)
+	RevokedTokens map[string]int64           // token hash → revocation unix time (0 = immediate) - in-memory authoritative state
 	HashedTokens  map[string]HashedTokenInfo // maps token hash → owner/type - in-memory authoritative state
 	Users         *users.Storage             // Reference to users storage
 	sqlStore      SQLPersister               // SQL store for persistence
@@ -133,7 +131,7 @@ type SQLPersister interface {
 	DeleteGroup(name string) error
 	DeleteGroupWithRules(name string, save []RuleUpsert, remove []RuleKey) error
 	SaveRevokedToken(tokenHash string, revokedAt int64) error
-	PersistImmediateTokenRevocation(tokenHash string, revokedAt int64) error
+	PersistImmediateTokenRevocation(tokenHash string) error
 	PersistTokenRetirement(tokenHash string, revokedAt int64, pruned []string) error
 	DeleteRevokedToken(tokenHash string) error
 	SaveHashedToken(tokenHash string, userID uint64, isSession bool, expiresAt int64) error
@@ -1475,28 +1473,6 @@ func (s *Storage) HasAnyVisibleItems(sourcePath string, parentPath utils.IndexPa
 	return false
 }
 
-// GetDescendantRules returns rule path keys strictly under indexPath on sourcePath.
-// Keys are copied before return so callers may call Permitted without holding the read lock.
-func (s *Storage) GetDescendantRules(sourcePath string, indexPath utils.IndexPath) []string {
-	indexPath = s.checkPathForSource(sourcePath, indexPath)
-	prefix := s.ruleKeyForNL(sourcePath, indexPath)
-
-	s.mux.RLock()
-	rulesBySource, ok := s.AllRules[sourcePath]
-	if !ok {
-		s.mux.RUnlock()
-		return nil
-	}
-	keys := make([]string, 0)
-	for rulePath := range rulesBySource {
-		if rulePath != prefix && strings.HasPrefix(rulePath, prefix) {
-			keys = append(keys, rulePath)
-		}
-	}
-	s.mux.RUnlock()
-	return keys
-}
-
 // RemoveUserCascade removes a user from either the allow or deny list for a given path and all its subpaths.
 // This is used for cascade delete operations when deleting user access from a directory tree.
 // The allow parameter determines which list to remove from: true for allow list, false for deny list.
@@ -1724,33 +1700,24 @@ func (s *Storage) UpdateRulePath(sourcePath string, oldPath, newPath utils.Index
 }
 
 // RevokeToken immediately invalidates a token: the owner mapping is removed and
-// the hash is persisted as revoked without a grace window.
+// the hash is persisted as revoked with timestamp 0 (no grace window).
 func (s *Storage) RevokeToken(tokenString string) error {
-	return s.revokeToken(tokenString, 0)
-}
-
-// RevokeApiToken retains the revocation so the stored API token can be listed.
-func (s *Storage) RevokeApiToken(tokenString string) error {
-	return s.revokeToken(tokenString, retainedApiTokenRevocation)
-}
-
-func (s *Storage) revokeToken(tokenString string, revokedAt int64) error {
 	tokenHash := utils.HashSHA256(tokenString)
 	var rollback tokenRevokeRollback
 	s.mux.Lock()
-	defer s.mux.Unlock()
-	if s.RevokedTokens[tokenHash] == retainedApiTokenRevocation {
-		revokedAt = retainedApiTokenRevocation
-	}
 	rollback.capture(s, tokenHash)
-	s.RevokedTokens[tokenHash] = revokedAt
+	s.RevokedTokens[tokenHash] = 0
 	delete(s.HashedTokens, tokenHash)
+	sqlStore := s.sqlStore
+	s.mux.Unlock()
 
-	if s.sqlStore == nil {
+	if sqlStore == nil {
 		return nil
 	}
-	if err := s.sqlStore.PersistImmediateTokenRevocation(tokenHash, revokedAt); err != nil {
+	if err := sqlStore.PersistImmediateTokenRevocation(tokenHash); err != nil {
+		s.mux.Lock()
 		rollback.apply(s)
+		s.mux.Unlock()
 		return err
 	}
 	return nil
@@ -1764,18 +1731,19 @@ func (s *Storage) RetireToken(tokenString string) error {
 	now := time.Now()
 	var rollback tokenRetireRollback
 	s.mux.Lock()
-	defer s.mux.Unlock()
-	if s.RevokedTokens[tokenHash] == retainedApiTokenRevocation {
-		return nil
-	}
 	rollback.capture(s, tokenHash, now)
 	s.RevokedTokens[tokenHash] = now.Unix()
 	pruned := s.pruneRevocationsNL(now)
-	if s.sqlStore == nil {
+	sqlStore := s.sqlStore
+	s.mux.Unlock()
+
+	if sqlStore == nil {
 		return nil
 	}
-	if err := s.sqlStore.PersistTokenRetirement(tokenHash, now.Unix(), pruned); err != nil {
+	if err := sqlStore.PersistTokenRetirement(tokenHash, now.Unix(), pruned); err != nil {
+		s.mux.Lock()
 		rollback.apply(s)
+		s.mux.Unlock()
 		return err
 	}
 	return nil
@@ -1833,7 +1801,7 @@ func (rb *tokenRetireRollback) capture(s *Storage, tokenHash string, now time.Ti
 	rb.prunedRevoked = make(map[string]int64)
 	rb.prunedHashed = make(map[string]HashedTokenInfo)
 	for hash, revokedAt := range revokedAfter {
-		if !canPruneRevocation(revokedAt, now) {
+		if revokedAt != 0 && now.Sub(time.Unix(revokedAt, 0)) < BearerTokenGrace {
 			continue
 		}
 		if at, ok := s.RevokedTokens[hash]; ok {
@@ -1866,18 +1834,13 @@ func (rb *tokenRetireRollback) apply(s *Storage) {
 func (s *Storage) pruneRevocationsNL(now time.Time) []string {
 	var pruned []string
 	for hash, revokedAt := range s.RevokedTokens {
-		if canPruneRevocation(revokedAt, now) {
+		if revokedAt == 0 || now.Sub(time.Unix(revokedAt, 0)) >= BearerTokenGrace {
 			delete(s.RevokedTokens, hash)
 			delete(s.HashedTokens, hash)
 			pruned = append(pruned, hash)
 		}
 	}
 	return pruned
-}
-
-func canPruneRevocation(revokedAt int64, now time.Time) bool {
-	return revokedAt != retainedApiTokenRevocation &&
-		(revokedAt == 0 || now.Sub(time.Unix(revokedAt, 0)) >= BearerTokenGrace)
 }
 
 // IsTokenRevoked reports whether a token is revoked. Retired session tokens are
@@ -1890,7 +1853,7 @@ func (s *Storage) IsTokenRevoked(tokenString string) bool {
 	if !exists {
 		return false
 	}
-	if revokedAt <= 0 {
+	if revokedAt == 0 {
 		return true
 	}
 	return time.Since(time.Unix(revokedAt, 0)) >= BearerTokenGrace
@@ -1915,13 +1878,11 @@ func (s *Storage) addHashedToken(tokenString string, userID uint64, isSession bo
 	}
 	tokenHash := utils.HashSHA256(tokenString)
 	s.mux.Lock()
-	defer s.mux.Unlock()
-	if _, revoked := s.RevokedTokens[tokenHash]; revoked {
-		return fmt.Errorf("cannot register a revoked token")
-	}
 	s.HashedTokens[tokenHash] = HashedTokenInfo{UserID: userID, IsSession: isSession, ExpiresAt: expiresAt}
-	if s.sqlStore != nil {
-		return s.sqlStore.SaveHashedToken(tokenHash, userID, isSession, expiresAt)
+	sqlStore := s.sqlStore
+	s.mux.Unlock()
+	if sqlStore != nil {
+		return sqlStore.SaveHashedToken(tokenHash, userID, isSession, expiresAt)
 	}
 	return nil
 }

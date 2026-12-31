@@ -444,23 +444,10 @@ func UpdateUser(user *users.User, plaintextPassword string, fields ...string) er
 		}
 	}
 
-	revokeApiTokens := FieldListIncludes(fields, "permissions") && !existingUser.Permissions.Api
-	return commitUserUpdate(existingUser, storedSnapshot, sourceDefaults, sourceEnforced, revokeApiTokens)
+	return commitUserUpdate(existingUser, storedSnapshot, sourceDefaults, sourceEnforced)
 }
 
-type ErrUserAPIKeyRevocation struct {
-	Err error
-}
-
-func (e ErrUserAPIKeyRevocation) Error() string {
-	return fmt.Sprintf("permissions were not saved: could not revoke API keys (save again to retry): %v", e.Err)
-}
-
-func (e ErrUserAPIKeyRevocation) Unwrap() error {
-	return e.Err
-}
-
-func commitUserUpdate(existingUser, storedSnapshot *users.User, sourceDefaults users.SourceFilePermissions, sourceEnforced settings.SourceFilePermissionsEnforcement, revokeApiTokens bool) error {
+func commitUserUpdate(existingUser, storedSnapshot *users.User, sourceDefaults users.SourceFilePermissions, sourceEnforced settings.SourceFilePermissionsEnforcement) error {
 	oldUsername := storedSnapshot.Username
 	oldUserID := storedSnapshot.ID
 
@@ -510,14 +497,6 @@ func commitUserUpdate(existingUser, storedSnapshot *users.User, sourceDefaults u
 	}
 
 	removedQuotaIDs := removedScopeQuotaIDs(storedSnapshot, existingUser)
-
-	if revokeApiTokens && accessDb != nil {
-		for _, raw := range CollectStoredRawTokens(storedSnapshot) {
-			if err := accessDb.RevokeApiToken(raw); err != nil {
-				return ErrUserAPIKeyRevocation{Err: err}
-			}
-		}
-	}
 
 	if oldUsername != existingUser.Username {
 		if err := sqlDb.UpdateUserUsername(oldUsername, existingUser); err != nil {
@@ -799,9 +778,6 @@ func AddUserToken(ownerUsername string, token users.AuthToken) error {
 	user, err := loadExistingUserLocked(&users.User{FrontendUser: users.FrontendUser{Username: ownerUsername}})
 	if err != nil {
 		return fmt.Errorf("user not found in state")
-	}
-	if !user.Permissions.Api {
-		return fmt.Errorf("user does not have permission to create api tokens")
 	}
 
 	// Check if token already exists

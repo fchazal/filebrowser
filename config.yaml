@@ -1,0 +1,18 @@
+# Used when no configuration is given. Every option: ui/config.generated.yaml
+http:
+  port: 8080
+server:
+  logging:
+    - levels: "info|warning|error"
+  sources:
+    - path: "/srv"
+      name: "Files"
+      config:
+        defaultEnabled: true
+frontend:
+  name: "Files"
+auth:
+  methods:
+    password:
+      enabled: true
+      minLength: 8

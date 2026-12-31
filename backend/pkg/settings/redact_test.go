@@ -205,7 +205,7 @@ func TestRedactAuthSecrets_doesNotMutateConfig(t *testing.T) {
 // the YAML export redacts recaptcha.secret and ldap.userPassword, which previously leaked
 // because their Go comments lacked the `secret:` marker the generator looks for.
 func TestSecretMarkers_drive_yaml_redaction(t *testing.T) {
-	embedded, err := os.ReadFile("../../../frontend/public/config.generated.yaml")
+	embedded, err := os.ReadFile("../../../ui/config.generated.yaml")
 	if err != nil {
 		t.Fatalf("read generated yaml: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestSecretFieldNames_covers_yaml_marker_gaps(t *testing.T) {
 // TestActiveSecretFields_fromEmbeddedYaml exercises the deployed-binary path, where the
 // secret markers come from the embedded config.generated.yaml rather than the Go sources.
 func TestActiveSecretFields_fromEmbeddedYaml(t *testing.T) {
-	data, err := os.ReadFile("../../../frontend/public/config.generated.yaml")
+	data, err := os.ReadFile("../../../ui/config.generated.yaml")
 	if err != nil {
 		t.Skipf("generated YAML not available: %v", err)
 	}

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -141,7 +140,7 @@ type OnlyOfficeJWTPayload struct {
 // @Router /api/office/config [get]
 // @Security ApiKeyAuth
 func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, error) {
-	if settings.Config.Integrations.OnlyOffice.Url == "" || settings.Config.Integrations.OnlyOffice.IsCollabora() {
+	if settings.Config.Integrations.OnlyOffice.Url == "" {
 		return http.StatusInternalServerError, errors.New("only-office integration must be configured in settings")
 	}
 	if !onlyOfficeShareEnabled(d) {
@@ -166,11 +165,7 @@ func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d 
 	}
 	providedPath = cleanPath
 
-	themeMode := "light"
-	if d.User.DarkMode == users.DarkModeDark ||
-		(d.User.DarkMode == users.DarkModeAuto && settings.DefaultDarkMode()) {
-		themeMode = "dark"
-	}
+	themeMode := utils.Ternary(d.User.DarkMode, "dark", "light")
 	var sourceInfo *settings.Source
 	var ok bool
 	if hash != "" {
@@ -279,6 +274,11 @@ func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d 
 	// Build callback URL for OnlyOffice to notify us of changes
 	callbackURL := buildOnlyOfficeCallbackURL(r, source, providedPath, d.FileInfo.Hash, d.Token, shareToken)
 
+	// The editor follows the interface that opens it
+	if t := r.URL.Query().Get("theme"); t == "light" || t == "dark" {
+		themeMode = t
+	}
+
 	// Build OnlyOffice client configuration
 	clientConfig := map[string]interface{}{
 		"document": map[string]interface{}{
@@ -294,14 +294,11 @@ func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d 
 		},
 		"editorConfig": map[string]interface{}{
 			"callbackUrl": callbackURL,
-			"user": map[string]interface{}{
-				"id":   strconv.FormatUint(uint64(d.User.ID), 10),
-				"name": d.User.Username,
-			},
+			"user":        filesOfficeUser(d.User),
 			"customization": map[string]interface{}{
 				"autosave":  true,
 				"forcesave": true,
-				"uiTheme":   themeMode,
+				"uiTheme":   "default-" + themeMode, // the names OnlyOffice knows
 			},
 			"lang": d.User.Locale,
 			"mode": utils.Ternary(settings.Config.Integrations.OnlyOffice.ViewOnly, "view", canEditMode),

@@ -2,7 +2,6 @@ package web
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,8 +11,6 @@ import (
 
 	"github.com/gtsteffaniak/filebrowser/backend/internal/adapters/fs/files"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/ffmpeg"
-	"github.com/gtsteffaniak/filebrowser/backend/internal/gomedia"
-	"github.com/gtsteffaniak/filebrowser/backend/internal/mediacache"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/state"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/utils"
 	"github.com/gtsteffaniak/filebrowser/backend/pkg/indexing"
@@ -72,8 +69,9 @@ func subtitlesHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 			Source:                   source,
 			Expand:                   true,
 			Content:                  false,
-			Metadata: true,
-			ShowHidden: d.Share.ShowHidden,
+			Metadata:                 true,
+			ExtractEmbeddedSubtitles: settings.Config.Integrations.Media.ExtractEmbeddedSubtitles && d.Share.ExtractEmbeddedSubtitles,
+			ShowHidden:               d.Share.ShowHidden,
 			HideFileExt:              d.User.HideFileExt,
 			FollowSymlinks:           false,
 			SkipExtendedAttrs:        false,
@@ -88,8 +86,9 @@ func subtitlesHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 			Source:                   source,
 			Expand:                   true,
 			Content:                  false,
-			Metadata: true,
-			ShowHidden: d.User.ShowHidden,
+			Metadata:                 true,
+			ExtractEmbeddedSubtitles: settings.Config.Integrations.Media.ExtractEmbeddedSubtitles,
+			ShowHidden:               d.User.ShowHidden,
 			HideFileExt:              d.User.HideFileExt,
 			SkipExtendedAttrs:        false,
 		}
@@ -144,34 +143,13 @@ func subtitlesHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, 
 		if track.Index == nil {
 			return http.StatusNotFound, fmt.Errorf("embedded subtitle track '%s' not found", name)
 		}
-		if ffmpeg.IsBitmapSubtitleCodec(track.Codec) {
-			return http.StatusUnsupportedMediaType, fmt.Errorf("bitmap subtitle track '%s' cannot be converted to WebVTT", name)
+		svc := ffmpeg.Get()
+		if svc == nil {
+			return http.StatusInternalServerError, fmt.Errorf("ffmpeg service not available")
 		}
-		// go-media fast path (MKV, WebM, MP4). Falls back to ffmpeg when unsupported or failed.
-		legacy := func() (string, bool) {
-			svc := ffmpeg.Get()
-			if svc == nil {
-				return "", false
-			}
-			// Shadow ffmpeg runs after the fast path; bound it so a detached request cannot
-			// leave extraction running indefinitely (sync fallback still uses r.Context()).
-			// WithoutCache: compare against a fresh extraction, not the value go-media stored.
-			legacyCtx, cancel := context.WithTimeout(mediacache.WithoutCache(context.WithoutCancel(r.Context())), time.Minute)
-			defer cancel()
-			vtt, extractErr := svc.ExtractSubtitle(legacyCtx, fileInfo.RealPath, *track.Index)
-			return vtt, extractErr == nil
-		}
-		if vtt, ok := gomedia.ExtractSubtitle(fileInfo.RealPath, *track.Index, legacy); ok {
-			content = vtt
-		} else {
-			svc := ffmpeg.Get()
-			if svc == nil {
-				return http.StatusInternalServerError, fmt.Errorf("ffmpeg service not available")
-			}
-			content, err = svc.ExtractSubtitle(r.Context(), fileInfo.RealPath, *track.Index)
-			if err != nil {
-				return http.StatusInternalServerError, fmt.Errorf("failed to extract embedded subtitle: %v", err)
-			}
+		content, err = svc.ExtractSubtitle(r.Context(), fileInfo.RealPath, *track.Index)
+		if err != nil {
+			return http.StatusInternalServerError, fmt.Errorf("failed to extract embedded subtitle: %v", err)
 		}
 	}
 
@@ -252,9 +230,10 @@ func metadataHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, e
 		Source:                   source,
 		Expand:                   true,
 		Content:                  false,
-		Metadata: true,
-		AlbumArt: albumArt,
-		ShowHidden: d.User.ShowHidden,
+		Metadata:                 true,
+		AlbumArt:                 albumArt,
+		ExtractEmbeddedSubtitles: settings.Config.Integrations.Media.ExtractEmbeddedSubtitles,
+		ShowHidden:               d.User.ShowHidden,
 		HideFileExt:              d.User.HideFileExt,
 		SkipExtendedAttrs:        false,
 		ShowSharedAttr:           true,
@@ -289,9 +268,10 @@ func publicMetadataHandler(w http.ResponseWriter, r *http.Request, d *Context) (
 		Source:                   sourceCfg.Name,
 		Expand:                   true,
 		Content:                  false,
-		Metadata: true,
-		AlbumArt: albumArt,
-		ShowHidden: d.Share.ShowHidden,
+		Metadata:                 true,
+		AlbumArt:                 albumArt,
+		ExtractEmbeddedSubtitles: settings.Config.Integrations.Media.ExtractEmbeddedSubtitles && d.Share.ExtractEmbeddedSubtitles,
+		ShowHidden:               d.Share.ShowHidden,
 		HideFileExt:              d.User.HideFileExt,
 		FollowSymlinks:           false,
 	}, d.ShareUser)
@@ -374,12 +354,9 @@ func lyricsHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, err
 // @Param path query string false "Path within the share"
 // @Success 200 {object} map[string]interface{} "Raw lyrics text and format"
 // @Failure 403 {object} map[string]string "Forbidden"
-// @Failure 404 {object} map[string]string "Not found, or share is an upload share"
+// @Failure 404 {object} map[string]string "Not found"
 // @Router /public/api/media/lyrics [get]
 func publicLyricsHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, error) {
-	if d.Share.ShareType == "upload" {
-		return uploadShareReadNotFound()
-	}
 	if status, err := publicShareMediaContentPolicy(d); err != nil {
 		return status, err
 	}

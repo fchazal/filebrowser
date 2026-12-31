@@ -161,11 +161,10 @@ func BenchmarkGetOrientationFilter(b *testing.B) {
 		"Unknown Orientation",
 	}
 
-	i := 0
-	for b.Loop() {
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
 		orientation := orientations[i%len(orientations)]
 		_ = service.GetOrientationFilter(orientation)
-		i++
 	}
 }
 

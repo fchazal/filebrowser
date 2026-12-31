@@ -20,13 +20,12 @@ func TestFfmpegPreviewParamsForSize(t *testing.T) {
 		wantError bool
 	}{
 		{
-			// Video thumbnails fit inside the box and are never cropped.
-			name:     "small fit (no crop)",
+			name:     "small fill",
 			size:     "small",
 			wantW:    256,
 			wantH:    256,
-			wantMode: ops.ScaleFit,
-			wantQual: ffmpegMJPEGPreviewQuality,
+			wantMode: ops.ScaleFill,
+			wantQual: ops.LegacyPreviewDefaultQuality,
 		},
 		{
 			name:     "large fit",
@@ -34,7 +33,7 @@ func TestFfmpegPreviewParamsForSize(t *testing.T) {
 			wantW:    640,
 			wantH:    640,
 			wantMode: ops.ScaleFit,
-			wantQual: ffmpegMJPEGPreviewQuality,
+			wantQual: ops.LegacyPreviewDefaultQuality,
 		},
 		{
 			name:     "xlarge fit",
@@ -42,12 +41,12 @@ func TestFfmpegPreviewParamsForSize(t *testing.T) {
 			wantW:    1024,
 			wantH:    1024,
 			wantMode: ops.ScaleFit,
-			wantQual: ffmpegMJPEGPreviewQuality,
+			wantQual: ops.LegacyPreviewDefaultQuality,
 		},
 		{
 			name:     "original no scale",
 			size:     "original",
-			wantQual: ffmpegMJPEGPreviewQuality,
+			wantQual: ops.LegacyPreviewDefaultQuality,
 		},
 		{
 			name:      "unsupported",

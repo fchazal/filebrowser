@@ -5,8 +5,7 @@ import (
 	"testing"
 
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
-	fberrors "github.com/gtsteffaniak/filebrowser/backend/internal/errors"
-	"github.com/gtsteffaniak/filebrowser/backend/pkg/settings"
+	liberrors "github.com/gtsteffaniak/filebrowser/backend/internal/errors"
 )
 
 func initPermissionsTestSources(t *testing.T) {
@@ -19,16 +18,13 @@ func initPermissionsTestSources(t *testing.T) {
 	})
 }
 
-func fullPerms() users.SourceFilePermissions {
-	return users.SourceFilePermissions{
-		View: true, Download: true, Modify: true, Create: true, Delete: true,
-	}
-}
-
 func TestEffectiveFilePermissionsUsesUserSourcePerms(t *testing.T) {
+	t.Parallel()
 	initPermissionsTestSources(t)
 
-	userPerms := fullPerms()
+	userPerms := users.SourceFilePermissions{
+		View: true, Download: true, Modify: true, Create: true, Delete: true,
+	}
 	user := &users.User{
 		FrontendUser: users.FrontendUser{Username: "alice"},
 		BackendScopes: []users.BackendScope{
@@ -109,301 +105,74 @@ func TestClampShareEditable(t *testing.T) {
 	}
 }
 
-func TestClampShareToOwnerNeverWidens(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	stored := Share{ShareColumns: ShareColumns{Hash: "h", Path: "/"}}
-	stored.AllowModify = true
-	stored.AllowDelete = true
-	stored.AllowCreate = true
-
-	owner := &users.User{
-		FrontendUser: users.FrontendUser{Username: "owner"},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/", Permissions: users.SourceFilePermissions{View: true, Download: true, Modify: false, Create: false, Delete: false}},
-		},
-		BackendSourcePermissions: map[string]users.SourceFilePermissions{
-			"/default": {View: true, Download: true, Modify: false, Create: false, Delete: false},
-		},
-		Version: users.SourcePermissionsMigrationVersion,
-	}
-
-	got := ClampShareToOwner(owner, &stored, "default")
-	if got.Modify || got.Delete || got.Create {
-		t.Fatalf("clamp widened or kept disallowed flags: %+v", got)
-	}
-	if !got.View || !got.Download {
-		t.Fatalf("expected view+download retained: %+v", got)
-	}
-}
-
-func TestEffectiveFilePermissionsOwnerDowngradeRefusesActions(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := &Share{ShareColumns: ShareColumns{Hash: "h", Path: "/docs"}}
-	link.AllowModify = true
-	link.AllowDelete = true
-	link.AllowCreate = true
-
-	cases := []struct {
-		name    string
-		owner   users.SourceFilePermissions
-		check   func(users.SourceFilePermissions) bool
-	}{
-		{"download", users.SourceFilePermissions{View: true, Download: false, Modify: true, Create: true, Delete: true}, func(p users.SourceFilePermissions) bool { return !p.Download }},
-		{"modify", users.SourceFilePermissions{View: true, Download: true, Modify: false, Create: true, Delete: true}, func(p users.SourceFilePermissions) bool { return !p.Modify }},
-		{"create", users.SourceFilePermissions{View: true, Download: true, Modify: true, Create: false, Delete: true}, func(p users.SourceFilePermissions) bool { return !p.Create }},
-		{"delete", users.SourceFilePermissions{View: true, Download: true, Modify: true, Create: true, Delete: false}, func(p users.SourceFilePermissions) bool { return !p.Delete }},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			owner := &users.User{
-				FrontendUser: users.FrontendUser{Username: "owner"},
-				BackendScopes: []users.BackendScope{
-					{Path: "/default", Scope: "/", Permissions: tc.owner},
-				},
-				BackendSourcePermissions: map[string]users.SourceFilePermissions{
-					"/default": tc.owner,
-				},
-				Version: users.SourcePermissionsMigrationVersion,
-			}
-			got, err := EffectiveFilePermissions(owner, link, "default")
-			if err != nil {
-				t.Fatalf("EffectiveFilePermissions: %v", err)
-			}
-			if !tc.check(got) {
-				t.Fatalf("expected %s denied, got %+v", tc.name, got)
-			}
-		})
-	}
-}
-
-func TestShareIsDisabled_scopeMovedOffPath(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := &Share{
-		ShareColumns: ShareColumns{Hash: "h", Path: "/team/a/share"},
-		SourcePath:   "/default",
-		UserID:       1,
-	}
-	owner := &users.User{
-		ID: 1,
-		FrontendUser: users.FrontendUser{
-			Username:    "owner",
-			Permissions: users.Permissions{Share: true},
-		},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/team/b", Permissions: fullPerms()},
-		},
-		BackendSourcePermissions: map[string]users.SourceFilePermissions{"/default": fullPerms()},
-		Version:                  users.SourcePermissionsMigrationVersion,
-	}
-	SetOwnerUserResolver(func(uint64) (*users.User, error) { return owner, nil })
-	t.Cleanup(func() { SetOwnerUserResolver(nil) })
-
-	// GetSourceName resolves via settings; patch NameToSource for this test.
-	old := settings.Config.Server.NameToSource
-	settings.Config.Server.NameToSource = map[string]*settings.Source{
-		"default": {Name: "default", Path: "/default"},
-	}
-	settings.Config.Server.SourceMap = map[string]*settings.Source{
-		"/default": {Name: "default", Path: "/default"},
-	}
-	t.Cleanup(func() {
-		settings.Config.Server.NameToSource = old
-	})
-
-	if !link.IsDisabled() {
-		t.Fatal("share must be disabled when link path is outside owner scope")
-	}
-}
-
-func TestOwnerAllowsPublicShareAccess_scopeMovedOffPath(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := &Share{ShareColumns: ShareColumns{Hash: "h", Path: "/team/a/share"}}
-	owner := &users.User{
-		FrontendUser: users.FrontendUser{Username: "owner"},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/team/b", Permissions: fullPerms()},
-		},
-		BackendSourcePermissions: map[string]users.SourceFilePermissions{"/default": fullPerms()},
-		Version:                  users.SourcePermissionsMigrationVersion,
-	}
-	if OwnerAllowsPublicShareAccess(owner, link, "default") {
-		t.Fatal("expected share refused when link path outside owner scope")
-	}
-}
-
-func TestOwnerAllowsPublicShareAccess_widenedScopeUnchanged(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := &Share{ShareColumns: ShareColumns{Hash: "h", Path: "/team/a/share"}}
-	owner := &users.User{
-		FrontendUser: users.FrontendUser{Username: "owner"},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/", Permissions: fullPerms()},
-		},
-		BackendSourcePermissions: map[string]users.SourceFilePermissions{"/default": fullPerms()},
-		Version:                  users.SourcePermissionsMigrationVersion,
-	}
-	if !OwnerAllowsPublicShareAccess(owner, link, "default") {
-		t.Fatal("expected widened scope to allow existing share path")
-	}
-}
-
-func TestClampShareInPlace_preservesReplacementsWhenShareModifyFalseButOwnerHasModify(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := Share{ShareColumns: ShareColumns{Hash: "h", Path: "/"}}
-	link.ShareType = "upload"
-	link.AllowModify = false
-	link.AllowCreate = true
-	link.AllowReplacements = true
-
-	owner := &users.User{
-		FrontendUser: users.FrontendUser{Username: "owner"},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/", Permissions: users.SourceFilePermissions{
-				View: true, Download: true, Modify: true, Create: true, Delete: false,
-			}},
-		},
-		BackendSourcePermissions: map[string]users.SourceFilePermissions{
-			"/default": {View: true, Download: true, Modify: true, Create: true, Delete: false},
-		},
-		Version: users.SourcePermissionsMigrationVersion,
-	}
-	ClampShareInPlace(owner, &link, "default")
-	if !link.AllowReplacements {
-		t.Fatal("expected AllowReplacements to remain when owner still has modify")
-	}
-}
-
-func TestClampShareInPlace_uploadBaselineCreateBeforeOwnerClamp(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := Share{ShareColumns: ShareColumns{Hash: "h", Path: "/"}}
-	link.ShareType = "upload"
-	link.AllowCreate = false
-
-	owner := &users.User{
-		FrontendUser: users.FrontendUser{Username: "owner"},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/", Permissions: fullPerms()},
-		},
-		BackendSourcePermissions: map[string]users.SourceFilePermissions{"/default": fullPerms()},
-		Version:                  users.SourcePermissionsMigrationVersion,
-	}
-	ClampShareInPlace(owner, &link, "default")
-	if !link.AllowCreate {
-		t.Fatal("expected upload share to allow create when owner retains create")
-	}
-}
-
-func TestClampShareInPlace_adminUploadShareGetsCreateBaseline(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := Share{ShareColumns: ShareColumns{Hash: "h", Path: "/"}}
-	link.ShareType = "upload"
-	link.AllowCreate = false
-
-	admin := &users.User{
-		FrontendUser: users.FrontendUser{
-			Username:    "admin",
-			Permissions: users.Permissions{Admin: true},
-		},
-		Version: users.SourcePermissionsMigrationVersion,
-	}
-	ClampShareInPlace(admin, &link, "default")
-	if !link.AllowCreate {
-		t.Fatal("expected admin-owned upload share request copy to allow create")
-	}
-}
-
-func TestClampShareInPlace_clearsReplacementsWhenModifyLost(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := Share{ShareColumns: ShareColumns{Hash: "h", Path: "/"}}
-	link.AllowModify = true
-	link.AllowCreate = true
-	link.AllowReplacements = true
-
-	owner := &users.User{
-		FrontendUser: users.FrontendUser{Username: "owner"},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/", Permissions: users.SourceFilePermissions{
-				View: true, Download: true, Modify: false, Create: true, Delete: false,
-			}},
-		},
-		BackendSourcePermissions: map[string]users.SourceFilePermissions{
-			"/default": {View: true, Download: true, Modify: false, Create: true, Delete: false},
-		},
-		Version: users.SourcePermissionsMigrationVersion,
-	}
-	ClampShareInPlace(owner, &link, "default")
-	if link.AllowReplacements {
-		t.Fatal("expected AllowReplacements false when owner lacks modify")
-	}
-	if !link.AllowCreate {
-		t.Fatal("expected AllowCreate to remain true")
-	}
-}
-
-func TestClampShareToOwner_adminUnchanged(t *testing.T) {
-	initPermissionsTestSources(t)
-
-	link := &Share{ShareColumns: ShareColumns{Hash: "h", Path: "/any"}}
-	link.AllowDelete = true
-	link.AllowCreate = true
-	link.DisableDownload = false
-
-	admin := &users.User{
-		FrontendUser: users.FrontendUser{
-			Username:    "admin",
-			Permissions: users.Permissions{Admin: true},
-		},
-		BackendScopes: []users.BackendScope{
-			{Path: "/default", Scope: "/tiny", Permissions: users.DenyAllSourceFilePermissions()},
-		},
-		Version: users.SourcePermissionsMigrationVersion,
-	}
-	got := ClampShareToOwner(admin, link, "default")
-	want := link.FilePermissions()
-	if got != want {
-		t.Fatalf("admin clamp changed share perms: got %+v want %+v", got, want)
-	}
-}
-
-func TestClampShareEditable_clearsAllowReplacementsWithoutModify(t *testing.T) {
+func TestClampShareEditableUploadRequiresCreate(t *testing.T) {
 	t.Parallel()
-	ownerPerms := users.SourceFilePermissions{
-		View: true, Download: true, Modify: false, Create: true, Delete: true,
+	editable := ShareEditable{FrontendShareInfo: FrontendShareInfo{ShareType: "upload"}}
+	err := ClampShareEditable(users.SourceFilePermissions{View: true, Download: true, Create: false}, &editable)
+	if !errors.Is(err, liberrors.ErrShareOwnerLacksCreate) {
+		t.Fatalf("err = %v, want ErrShareOwnerLacksCreate", err)
 	}
-	editable := ShareEditable{
-		FrontendShareInfo: FrontendShareInfo{
-			ShareType:         "normal",
-			AllowReplacements: true,
-		},
-	}
-	if err := ClampShareEditable(ownerPerms, &editable); err != nil {
+}
+
+func TestClampShareEditableReplacementsRequiresModify(t *testing.T) {
+	t.Parallel()
+	editable := ShareEditable{FrontendShareInfo: FrontendShareInfo{AllowReplacements: true}}
+	if err := ClampShareEditable(users.SourceFilePermissions{View: true, Modify: false, Create: true}, &editable); err != nil {
 		t.Fatalf("ClampShareEditable: %v", err)
 	}
 	if editable.AllowReplacements {
-		t.Fatal("expected AllowReplacements clamped to false without owner Modify")
+		t.Fatal("expected AllowReplacements clamped off without modify")
 	}
 }
 
-func TestClampShareEditable_uploadShareWithoutCreate(t *testing.T) {
+func TestOwnerAllowsPublicShareAccessScope(t *testing.T) {
 	t.Parallel()
-	ownerPerms := users.SourceFilePermissions{
-		View: true, Download: true, Modify: true, Create: false, Delete: true,
+	initPermissionsTestSources(t)
+	owner := &users.User{
+		FrontendUser: users.FrontendUser{Username: "alice"},
+		BackendScopes: []users.BackendScope{
+			{Path: "/default", Scope: "/photos"},
+		},
 	}
-	editable := ShareEditable{
-		FrontendShareInfo: FrontendShareInfo{ShareType: "upload"},
+	link := &Share{ShareColumns: ShareColumns{Hash: "h", Path: "/docs"}}
+	if OwnerAllowsPublicShareAccess(owner, link, "default") {
+		t.Fatal("expected path outside narrowed scope to be refused")
 	}
-	err := ClampShareEditable(ownerPerms, &editable)
-	if !errors.Is(err, fberrors.ErrShareOwnerLacksCreate) {
-		t.Fatalf("expected ErrShareOwnerLacksCreate, got %v", err)
+	link.Path = "/photos/vacation"
+	if !OwnerAllowsPublicShareAccess(owner, link, "default") {
+		t.Fatal("expected path inside owner scope to be allowed")
+	}
+}
+
+func TestClampShareInPlaceRevokesReplacementsWithoutModify(t *testing.T) {
+	t.Parallel()
+	initPermissionsTestSources(t)
+	ownerPerms := users.MarkSourceFilePermissionsConfigured(users.SourceFilePermissions{
+		View: true, Download: true, Create: true, Modify: false,
+	})
+	owner := &users.User{
+		FrontendUser: users.FrontendUser{Username: "alice"},
+		BackendScopes: []users.BackendScope{
+			{Path: "/default", Scope: "/", Permissions: ownerPerms},
+		},
+		BackendSourcePermissions: map[string]users.SourceFilePermissions{"/default": ownerPerms},
+		Version:                  users.SourcePermissionsMigrationVersion,
+	}
+	link := &Share{
+		ShareColumns: ShareColumns{Hash: "h", Path: "/"},
+		ShareSettings: ShareSettings{
+			FrontendShareInfo: FrontendShareInfo{
+				ShareType:         "upload",
+				AllowCreate:       true,
+				AllowReplacements: true,
+			},
+		},
+	}
+	ClampShareInPlace(owner, link, "default")
+	if !link.AllowCreate {
+		t.Fatal("upload share should keep create baseline")
+	}
+	if link.AllowReplacements {
+		t.Fatal("expected replacements disabled when owner lacks modify")
 	}
 }

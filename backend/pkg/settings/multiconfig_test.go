@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
 )
 
 func TestMultiConfigLoad(t *testing.T) {
@@ -230,7 +228,7 @@ frontend:
 	}
 
 	// Verify user defaults
-	if Config.UserDefaults.UI.DarkMode != users.DarkModeDark {
+	if Config.UserDefaults.UI.DarkMode == nil || !*Config.UserDefaults.UI.DarkMode {
 		t.Errorf("Expected dark mode true, got %v", Config.UserDefaults.UI.DarkMode)
 	}
 

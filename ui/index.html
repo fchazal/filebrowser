@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ .htmlVars.title }}</title>
+  <meta name="description" content="{{ .htmlVars.description }}">
+  <meta name="theme-color" content="#f6f8fc">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="{{ .htmlVars.title }}">
+  <meta property="og:title" content="{{ .htmlVars.title }}">
+  <meta property="og:description" content="{{ .htmlVars.description }}">
+  <meta property="og:image" content="{{ .htmlVars.image }}">
+  <link rel="icon" type="image/png" sizes="192x192" href="{{ .htmlVars.staticURL }}/icons/pwa-icon-192.png?v={{ .htmlVars.iconVersion }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ .htmlVars.appIcon }}?v={{ .htmlVars.iconVersion }}">
+  <link rel="manifest" href="{{ .htmlVars.manifestURL }}" crossorigin="use-credentials">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="{{ .htmlVars.staticURL }}/drive/muli.woff2">
+  <link rel="stylesheet" href="{{ .htmlVars.staticURL }}/drive/style.css?v=@V@">
+  <script id="app-config" type="application/json">{{ .globalVars }}</script>
+  <script nonce="{{ .cspNonce }}">
+@BOOT@
+  </script>
+  <script type="module" src="{{ .htmlVars.staticURL }}/drive/app.js?v=@V@"></script>
+  <style>{{ .htmlVars.customCSS }}</style>
+</head>
+<body>
+@SHELL@
+</body>
+</html>

@@ -2,7 +2,9 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/gtsteffaniak/filebrowser/backend/internal/adapters/fs/fileutils"
 	dbsql "github.com/gtsteffaniak/filebrowser/backend/internal/database/sql"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
+	liberrors "github.com/gtsteffaniak/filebrowser/backend/internal/errors"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/state"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/utils"
 	"github.com/gtsteffaniak/filebrowser/backend/pkg/indexing"
@@ -23,11 +26,11 @@ func setupSearchAccessTest(t *testing.T) (sourceName string, sourcePath string) 
 	original := settings.Config
 	originalDB := indexing.GetIndexDB()
 	t.Cleanup(func() {
-		settings.SwapConfigForTest(original)
+		settings.Config = original
 		indexing.SetIndexDBForTesting(originalDB)
 		indexing.ClearTestIndices()
 	})
-	settings.SwapConfigForTest(settings.SetDefaults(true))
+	settings.Config = settings.SetDefaults(true)
 	setupTestEnv(t)
 	settings.Config.Server.CacheDir = t.TempDir()
 	fileutils.SetFsPermissions(0644, 0755)
@@ -58,13 +61,15 @@ func setupSearchAccessTest(t *testing.T) (sourceName string, sourcePath string) 
 	return sourceName, sourcePath
 }
 
-func searchAccessTestUser(username, sourcePath, scope string) *users.User {
-	perms := users.SourceFilePermissions{View: true, Download: true}
+func searchAccessTestUser(username, sourcePath, scope string, view bool) *users.User {
+	perms := users.MarkSourceFilePermissionsConfigured(users.SourceFilePermissions{
+		View: view, Download: true,
+	})
 	return &users.User{
 		FrontendUser: users.FrontendUser{Username: username},
 		BackendScopes: []users.BackendScope{{
-			Path:  sourcePath,
-			Scope: scope,
+			Path:        sourcePath,
+			Scope:       scope,
 			Permissions: perms,
 		}},
 		BackendSourcePermissions: map[string]users.SourceFilePermissions{
@@ -89,7 +94,7 @@ func searchResultNames(t *testing.T, recorder *httptest.ResponseRecorder) []stri
 
 func TestSearchHandlerHonorsDenyRuleForScopedUser(t *testing.T) {
 	sourceName, sourcePath := setupSearchAccessTest(t)
-	user := searchAccessTestUser("userA", sourcePath, "/userA")
+	user := searchAccessTestUser("userA", sourcePath, "/userA", true)
 	if err := state.DenyUser(sourcePath, utils.IndexPathFromNormalized("/userA/secretA.txt", false), user.Username); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +116,7 @@ func TestSearchHandlerHonorsDenyRuleForScopedUser(t *testing.T) {
 
 func TestSearchHandlerHonorsDenyRuleForSubfolderSearch(t *testing.T) {
 	sourceName, sourcePath := setupSearchAccessTest(t)
-	user := searchAccessTestUser("rootuser", sourcePath, "/")
+	user := searchAccessTestUser("rootuser", sourcePath, "/", true)
 	if err := state.DenyUser(sourcePath, utils.IndexPathFromNormalized("/userA/secretA.txt", false), user.Username); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +141,7 @@ func TestSearchHandlerHonorsDenyRuleForSubfolderSearch(t *testing.T) {
 // (not MakeIndexPath, which strips the source root prefix).
 func TestSearchHandlerHonorsDenyWhenIndexPathSharesSourcePrefix(t *testing.T) {
 	sourceName, sourcePath := setupSearchAccessTestSourceRoot(t, "/data")
-	user := searchAccessTestUser("datauser", sourcePath, "/")
+	user := searchAccessTestUser("datauser", sourcePath, "/", true)
 	if err := state.DenyUser(sourcePath, utils.IndexPathFromNormalized("/data/secret.txt", false), user.Username); err != nil {
 		t.Fatal(err)
 	}
@@ -162,11 +167,11 @@ func setupSearchAccessTestSourceRoot(t *testing.T, sourcePath string) (sourceNam
 	original := settings.Config
 	originalDB := indexing.GetIndexDB()
 	t.Cleanup(func() {
-		settings.SwapConfigForTest(original)
+		settings.Config = original
 		indexing.SetIndexDBForTesting(originalDB)
 		indexing.ClearTestIndices()
 	})
-	settings.SwapConfigForTest(settings.SetDefaults(true))
+	settings.Config = settings.SetDefaults(true)
 	setupTestEnv(t)
 	settings.Config.Server.CacheDir = t.TempDir()
 	fileutils.SetFsPermissions(0644, 0755)
@@ -195,7 +200,7 @@ func setupSearchAccessTestSourceRoot(t *testing.T, sourcePath string) (sourceNam
 
 func TestSearchHandlerNoDenyRulesListsAll(t *testing.T) {
 	sourceName, sourcePath := setupSearchAccessTest(t)
-	user := searchAccessTestUser("userA", sourcePath, "/userA")
+	user := searchAccessTestUser("userA", sourcePath, "/userA", true)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/tools/search?query=txt&sources=%s", sourceName), nil)
 	recorder := httptest.NewRecorder()
@@ -216,4 +221,46 @@ func contains(slice []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func TestSearchHandlerRequiresViewPermission(t *testing.T) {
+	sourceName, sourcePath := setupSearchAccessTest(t)
+	user := searchAccessTestUser("noview", sourcePath, "/userA", false)
+
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/tools/search?query=txt&sources=%s", sourceName), nil)
+	status, err := searchHandler(httptest.NewRecorder(), req, &Context{User: user})
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", status)
+	}
+	if !errors.Is(err, liberrors.ErrViewNotAllowedInSource) {
+		t.Fatalf("err = %v, want ErrViewNotAllowedInSource", err)
+	}
+}
+
+func TestSearchHandlerLargestRequiresViewPermission(t *testing.T) {
+	sourceName, sourcePath := setupSearchAccessTest(t)
+	user := searchAccessTestUser("noview", sourcePath, "/userA", false)
+
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/tools/search?query=txt&sources=%s&largest=true", sourceName), nil)
+	status, err := searchHandler(httptest.NewRecorder(), req, &Context{User: user})
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", status)
+	}
+	if !errors.Is(err, liberrors.ErrViewNotAllowedInSource) {
+		t.Fatalf("err = %v, want ErrViewNotAllowedInSource", err)
+	}
+}
+
+func TestDuplicatesHandlerRequiresViewPermission(t *testing.T) {
+	sourceName, sourcePath := setupSearchAccessTest(t)
+	user := searchAccessTestUser("noview", sourcePath, "/userA", false)
+
+	req := httptest.NewRequest("GET", fmt.Sprintf("/api/tools/duplicate-finder?source=%s&scope=/userA", sourceName), nil)
+	status, err := duplicatesHandler(httptest.NewRecorder(), req, &Context{User: user})
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", status)
+	}
+	if !errors.Is(err, liberrors.ErrViewNotAllowedInSource) {
+		t.Fatalf("err = %v, want ErrViewNotAllowedInSource", err)
+	}
 }

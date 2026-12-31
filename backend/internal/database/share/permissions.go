@@ -71,7 +71,6 @@ func ClampShareToOwner(owner *users.User, link *Share, sourceName string) users.
 	return users.IntersectSourceFilePermissions(ownerPerms, stored)
 }
 
-// applyFilePermissionsToShare copies effective permissions onto the in-memory share (request context only).
 func applyFilePermissionsToShare(link *Share, perms users.SourceFilePermissions) {
 	if link == nil {
 		return

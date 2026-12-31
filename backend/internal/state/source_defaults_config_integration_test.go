@@ -11,7 +11,7 @@ import (
 func TestInitSourceAccessDefaults_overlaysConfigOnRestart(t *testing.T) {
 	t.Setenv("FILEBROWSER_ONLYOFFICE_SECRET", "")
 	t.Setenv("FILEBROWSER_PLAYWRIGHT_TEST", "true")
-	settings.Initialize("../../../_docker/src/jwt/backend/config.yaml")
+	settings.Initialize("../../testdata/jwt/config.yaml")
 
 	dbPath := filepath.Join(t.TempDir(), "filebrowser.sqlite")
 	_, err := Initialize(dbPath)

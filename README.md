@@ -6,13 +6,12 @@
 
 **Your own drive, on your own server.**
 
-An interface close to Google Drive for [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser).
-It shows the folders you already have, exactly as they are on the disk.
+A web app close to Google Drive, in one container. It shows the folders you already have, exactly as they are on the disk.
 
 [![License](https://img.shields.io/badge/license-Apache_2.0-0b5fc4)](LICENSE)
 [![Engine](https://img.shields.io/badge/engine-FileBrowser_Quantum_2.1.1-2fa35c)](https://github.com/gtsteffaniak/filebrowser/releases/tag/v2.1.1-stable)
 
-[Features](#features) · [Get started](#get-started) · [OnlyOffice](#documents-with-onlyoffice) · [How it works](#how-it-works)
+[Features](#features) · [Get started](#get-started) · [WebDAV](#webdav) · [OnlyOffice](#documents-with-onlyoffice) · [How it works](#how-it-works)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.webp">
@@ -23,15 +22,19 @@ It shows the folders you already have, exactly as they are on the disk.
 
 ## Features
 
-- **Browse:** grid or list, folder tree, filters by type and date, details panel, light and dark.
+- **Browse:** grid or list, folder tree, filters by type and date, details panel.
 - **Preview:** photos, videos, music, PDF, text, and the first page of office documents.
-- **Organize:** drag and drop, also in the tree, multiple selection, stars, folder colors, undo.
-- **Upload:** files or whole folders, in pieces, so that a large file survives a slow line.
+- **Organize:** drag and drop, also in the tree, multiple selection, stars, folder colors, undo, and a menu on right-click.
+- **Upload and download:** files or whole folders, in pieces, so that a large file survives a slow line. A panel shows
+  the progress, and several files are downloaded as one zip.
 - **Never lose a file by accident:** a trash you can restore from, and no silent overwrite when two names collide.
-- **Share:** a link, with an end date, that you can stop at any time.
-- **Edit:** Word, Excel and PowerPoint files in the browser, with OnlyOffice.
-- **Your account:** name, user name, password, photo, and two-step verification.
-- **Administration:** users, groups, folder access, limits, shared links, activity, and the OnlyOffice connection.
+- **Share:** a link to view, add or edit, with a password and an end date if you want. Visitors get the same interface.
+- **Edit:** text files in Files itself, and Word, Excel and PowerPoint files with OnlyOffice.
+- **Connect other programs:** WebDAV, with one password per device and no end date.
+- **Install it:** on a computer or a phone, Files opens in its own window, like any app.
+- **Make it yours:** name, icon, accent color, light or dark.
+- **Your account:** name, user name, password, photo, passkeys, and two-step verification.
+- **Administration:** users, groups, folder access, limits, shared links, activity, WebDAV and OnlyOffice, on simple pages.
 - **Stay in sync with the disk:** a file added over Samba or SSH appears by itself within seconds.
 
 <table>
@@ -41,7 +44,7 @@ It shows the folders you already have, exactly as they are on the disk.
   </tr>
   <tr>
     <td><img alt="A Word document opened in OnlyOffice" src="docs/images/office.webp"><p align="center"><b>Documents</b>, edited in OnlyOffice</p></td>
-    <td><img alt="The share window with its link and end date" src="docs/images/share.webp"><p align="center"><b>Share links</b>, with an end date</p></td>
+    <td><img alt="The share window with its link, what visitors can do, and the end date" src="docs/images/share.webp"><p align="center"><b>Share links</b></p></td>
   </tr>
   <tr>
     <td><img alt="Choosing the color of a folder" src="docs/images/colors.webp"><p align="center"><b>Folder colors</b></p></td>
@@ -50,6 +53,10 @@ It shows the folders you already have, exactly as they are on the disk.
   <tr>
     <td><img alt="The account page, with the photo, name, user name and password" src="docs/images/account.webp"><p align="center"><b>Account</b></p></td>
     <td><img alt="The list of users and the rights of new accounts" src="docs/images/users.webp"><p align="center"><b>Users</b></p></td>
+  </tr>
+  <tr>
+    <td><img alt="The appearance page: name, accent color, light or dark, icon" src="docs/images/appearance.webp"><p align="center"><b>Appearance</b>: color, light or dark, icon</p></td>
+    <td><img alt="Uploads in progress in the corner of the window" src="docs/images/upload.webp"><p align="center"><b>Uploads</b></p></td>
   </tr>
 </table>
 
@@ -62,7 +69,7 @@ You need Docker. Put these two files in an empty folder.
 ```yaml
 services:
   files:
-    build: https://github.com/fchazal/filebrowser.git#main:drive
+    build: https://github.com/fchazal/filebrowser.git#main
     image: files
     restart: unless-stopped
     user: "1000:1000"                      # the owner of your files
@@ -111,10 +118,28 @@ Open <http://localhost:8080>. The password is only needed the first time: withou
 start rather than create an account with a known password. While `FILES_PASSWORD` is set, each start sets it again.
 
 To reach Files from outside, put it behind a reverse proxy with HTTPS. Every other setting is described in the
-[FileBrowser Quantum documentation](https://filebrowserquantum.com/).
+[FileBrowser Quantum documentation](https://filebrowserquantum.com/), except for the interface.
 
 > [!NOTE]
 > With `readOnly: true` in the settings of a source, everything that changes files disappears from the interface.
+
+To install Files as an app, open it over HTTPS, then choose **Install the app** in the menu of your account. On an
+iPhone, use **Add to Home Screen** in the share menu of Safari.
+
+## WebDAV
+
+The Finder, the Windows Explorer, a phone or a backup program can open the same files.
+
+1. As an administrator, open **Settings > WebDAV** and turn it on.
+2. Create a password for each device. It works until you delete it, or until the date you choose. It can be limited to
+   reading, or to one folder.
+3. In the program, give the address shown on that page, such as `https://files.example.com/dav/Data/`, any user name, and
+   that password.
+
+The password of the account is not accepted there, so a lost device never gives it away. What is set on this page wins
+over `disableWebDAV` in `config.yaml`.
+
+<img alt="The WebDAV page of the settings" src="docs/images/webdav.webp">
 
 ## Documents with OnlyOffice
 
@@ -137,13 +162,17 @@ integrations:
 
 In `config.yaml`, under `http`, also set `internalUrl` to the address of Files as seen from OnlyOffice, for example `http://files:8080`.
 If both are on a private network, OnlyOffice needs `ALLOW_PRIVATE_IP_ADDRESS=true`.
-Documents then open in their own tab, and the **New** button offers a document, a spreadsheet and a presentation.
+Documents then open in their own tab, with your name, your photo and the same light or dark theme, and the **New** button offers a document, a spreadsheet and a presentation.
 
 ## How it works
 
-Everything we add is in [`drive/`](drive). The interface is plain JavaScript and CSS, with no build step. The engine is
-FileBrowser Quantum with a few functions added, in two files: renaming a user, the photo and displayed name, and the
-OnlyOffice connection. It is compiled from the source of the official version when the image is built.
+| Folder | What it holds |
+| --- | --- |
+| [`backend/`](backend) | the server, in Go: files, accounts, links, search, previews, WebDAV |
+| [`ui/`](ui) | the interface, in plain JavaScript and CSS, with no build step |
+| [`tests/`](tests) | checks of the interface in a real browser: `docker build -t files . && sh tests/run.sh` |
+
+Every option of `config.yaml` is listed in [`ui/config.generated.yaml`](ui/config.generated.yaml).
 
 | What | Where |
 | --- | --- |
@@ -151,24 +180,19 @@ OnlyOffice connection. It is compiled from the source of the official version wh
 | Trash, stars, folder colors | in a hidden folder, `.files/`, at the root of your files |
 | Accounts, photos, settings, share links, thumbnails | in the `data` folder of the container |
 
-Tools, passkeys, preview settings and the pages behind share links keep the original interface. To open it anywhere else, use
-**Original interface** in the account menu.
-
 **Good to know**
 
 - The trash is never emptied automatically.
 - A file deleted over Samba, WebDAV or SSH does not go through this trash.
 - If a folder inside your files is another disk, list it in `DISKS`, at the top of
-  [`drive/ui/app.js`](drive/ui/app.js): it then has its own trash, and deleting a film does not copy it.
+  [`ui/app.js`](ui/app.js): it then has its own trash, and deleting a film does not copy it.
 - The interface is in English and designed for a computer first.
-
-To follow a new version of the engine, see [`drive/README.md`](drive/README.md).
 
 ## Credits
 
 Files exists thanks to [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) by Graham Steffaniak and its
-contributors, itself a fork of [File Browser](https://github.com/filebrowser/filebrowser). This fork is independent from
-both, and from Google. If you find a problem in the engine, please report it upstream; for the interface, open an issue
-here.
+contributors, itself a fork of [File Browser](https://github.com/filebrowser/filebrowser). The server comes from its
+version 2.1.1, with changes; the interface is new. Files now follows its own path, independent from both projects and
+from Google: please open issues here, not there.
 
 Licensed under [Apache 2.0](LICENSE). Font: [Mulish](https://github.com/googlefonts/mulish), SIL Open Font License.
