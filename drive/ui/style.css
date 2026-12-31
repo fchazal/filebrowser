@@ -58,7 +58,7 @@ h2{font-size:14px;font-weight:600;margin:14px 0 12px}
 .it{position:relative;border-radius:12px;background:var(--tile);cursor:default;outline-offset:-2px}
 .it:hover{background:light-dark(#e2e8f1,#30353d)}
 .it.sel,.it.sel:hover{background:var(--sel);color:var(--selink)}
-.it.drop{outline:2px solid var(--accent)}
+.it.drop,.nv.drop{outline:2px solid var(--accent);outline-offset:-2px}
 .it.cut{opacity:.45}
 .fo{display:flex;align-items:center;gap:12px;height:50px;padding:0 4px 0 16px}
 .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
