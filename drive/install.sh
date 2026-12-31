@@ -5,7 +5,7 @@ set -eu
 dist=$1; here=$(dirname "$0"); page=$dist/public/index.html
 grep -q 'id="t-files"' "$page" && { echo "already installed"; exit 0; }
 mkdir -p "$dist/drive"; cp "$here"/ui/* "$dist/drive/"
-v=$(cat "$here"/ui/app.js "$here"/ui/style.css | md5sum | cut -c1-8)
+v=$(cat "$here"/ui/*.js "$here"/ui/style.css | md5sum | cut -c1-8)
 awk -v v="$v" -v shell="$here/ui/shell.html" '
   # The tags that start the original interface are kept aside, and used only when it is asked for.
   /<link rel="(preload|modulepreload)"|<link rel="stylesheet"|<script type="module"/ { kept = kept $0 "\n"; if (/type="module"/) found = 1; next }

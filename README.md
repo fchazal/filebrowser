@@ -30,6 +30,8 @@ It shows the folders you already have, exactly as they are on the disk.
 - **Never lose a file by accident:** a trash you can restore from, and no silent overwrite when two names collide.
 - **Share:** a link, with an end date, that you can stop at any time.
 - **Edit:** Word, Excel and PowerPoint files in the browser, with OnlyOffice.
+- **Your account:** name, user name, password, photo, and two-step verification.
+- **Administration:** users, groups, folder access, limits, shared links, activity, and the OnlyOffice connection.
 - **Stay in sync with the disk:** a file added over Samba or SSH appears by itself within seconds.
 
 <table>
@@ -44,6 +46,10 @@ It shows the folders you already have, exactly as they are on the disk.
   <tr>
     <td><img alt="Choosing the color of a folder" src="docs/images/colors.webp"><p align="center"><b>Folder colors</b></p></td>
     <td><img alt="The list view in dark mode" src="docs/images/list-dark.webp"><p align="center"><b>List view</b></p></td>
+  </tr>
+  <tr>
+    <td><img alt="The account page, with the photo, name, user name and password" src="docs/images/account.webp"><p align="center"><b>Account</b></p></td>
+    <td><img alt="The list of users and the rights of new accounts" src="docs/images/users.webp"><p align="center"><b>Users</b></p></td>
   </tr>
 </table>
 
@@ -99,6 +105,8 @@ mkdir data
 FILES_PASSWORD='a long password' docker compose up -d --build
 ```
 
+The first build takes a few minutes, because the engine is compiled on your server.
+
 Open <http://localhost:8080>. The password is only needed the first time: without a database, the container refuses to
 start rather than create an account with a known password. While `FILES_PASSWORD` is set, each start sets it again.
 
@@ -111,7 +119,13 @@ To reach Files from outside, put it behind a reverse proxy with HTTPS. Every oth
 ## Documents with OnlyOffice
 
 Run the [OnlyOffice document server](https://hub.docker.com/r/onlyoffice/documentserver) next to Files with a
-`JWT_SECRET`, then add this to `config.yaml`:
+`JWT_SECRET`. Then, in Files, open **Settings > OnlyOffice**, choose **Connect**, and give its address and that secret.
+**Test the connection** checks both before you save. The connection can be changed or removed on the same page, without
+a restart.
+
+<img alt="The OnlyOffice page of the settings" src="docs/images/onlyoffice.webp">
+
+You can also set it in `config.yaml`. What is saved in the settings wins over this file.
 
 ```yaml
 integrations:
@@ -121,22 +135,23 @@ integrations:
     secret: the-same-secret
 ```
 
-Under `http`, also set `internalUrl` to the address of Files as seen from OnlyOffice, for example `http://files:8080`.
+In `config.yaml`, under `http`, also set `internalUrl` to the address of Files as seen from OnlyOffice, for example `http://files:8080`.
 If both are on a private network, OnlyOffice needs `ALLOW_PRIVATE_IP_ADDRESS=true`.
 Documents then open in their own tab, and the **New** button offers a document, a spreadsheet and a presentation.
 
 ## How it works
 
-The engine is FileBrowser Quantum, unchanged. Everything we add is in [`drive/`](drive), as plain JavaScript and CSS
-on top of the official image, with no build step.
+Everything we add is in [`drive/`](drive). The interface is plain JavaScript and CSS, with no build step. The engine is
+FileBrowser Quantum with a few functions added, in two files: renaming a user, the photo and displayed name, and the
+OnlyOffice connection. It is compiled from the source of the official version when the image is built.
 
 | What | Where |
 | --- | --- |
 | Your files | where they are, never renamed or moved to a private format |
 | Trash, stars, folder colors | in a hidden folder, `.files/`, at the root of your files |
-| Accounts, share links, thumbnails | in the `data` folder of the container |
+| Accounts, photos, settings, share links, thumbnails | in the `data` folder of the container |
 
-Settings, tools and the pages behind share links keep the original interface. To open it anywhere else, use
+Tools, passkeys, preview settings and the pages behind share links keep the original interface. To open it anywhere else, use
 **Original interface** in the account menu.
 
 **Good to know**
