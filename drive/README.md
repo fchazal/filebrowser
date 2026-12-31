@@ -22,7 +22,7 @@ changed too much. Nothing outside `drive/` is modified, so the merge has no conf
 
 ## What it writes in your files
 
-A hidden folder `.files/` at the root: `trash/`, and `starred-<user>.json`. A folder listed in `DISKS` (top of
+A hidden folder `.files/` at the root: `trash/`, `starred-<user>.json` and `colors-<user>.json`. A folder listed in `DISKS` (top of
 `ui/app.js`) is a separate disk and has its own `.files/trash/`, so that deleting a film does not copy it.
 In the trash, a name reads `<time>~<original folder>~<name>`: it can be restored by hand if needed.
 The trash is never emptied automatically.
