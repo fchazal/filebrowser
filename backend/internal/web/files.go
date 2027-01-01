@@ -28,6 +28,7 @@ import (
 
 func filesRoutes(api *http.ServeMux) {
 	filesSiteRoutes(api)
+	api.HandleFunc("GET /office/probe/{secret}", withoutUser(filesProbeHandler))
 	api.HandleFunc("GET /office/users", withUser(filesOfficeUsersHandler))
 	api.HandleFunc("POST /users/rename", withUser(filesRenameHandler))
 	api.HandleFunc("GET /users/profiles", withUser(filesProfilesHandler))
@@ -300,10 +301,7 @@ func filesOfficeTestHandler(w http.ResponseWriter, r *http.Request, d *Context) 
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
-	at := o.InternalUrl
-	if at == "" {
-		at = o.Url
-	}
+	at := officeServer(&o)
 	say := func(ok bool, message string) (int, error) {
 		return RenderJSON(w, r, map[string]any{"ok": ok, "message": message})
 	}
@@ -338,7 +336,10 @@ func filesOfficeTestHandler(w http.ResponseWriter, r *http.Request, d *Context) 
 		}
 		switch *answer.Error {
 		case 0:
-			return say(true, strings.TrimSpace("OnlyOffice "+answer.Version)+" is connected")
+			if base, tried := officeBase(r, &o, true); base == "" {
+				return say(false, "OnlyOffice answers, but it cannot open the files of this server at "+strings.Join(tried, " or ")+". On a private network, OnlyOffice needs ALLOW_PRIVATE_IP_ADDRESS=true")
+			}
+			return say(true, strings.TrimSpace("OnlyOffice "+answer.Version)+" is connected, and can open your files")
 		case 6:
 			return say(false, "OnlyOffice answers, but the secret key is not the right one")
 		}

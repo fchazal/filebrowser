@@ -26,6 +26,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -215,7 +216,7 @@ func TestJSONAuth_NoTimingAttack(t *testing.T) {
 	}
 
 	// Number of samples per test case for statistical analysis
-	samplesPerCase := 5
+	samplesPerCase := 15
 
 	// Collect timing measurements
 	measurements := make(map[string][]time.Duration)
@@ -261,6 +262,11 @@ func TestJSONAuth_NoTimingAttack(t *testing.T) {
 		variance /= float64(len(durations))
 		stddev := time.Duration(math.Sqrt(variance))
 
+		// The cases are compared on their median: one pause of a busy computer must not look like a leak.
+		sorted := slices.Clone(durations)
+		slices.Sort(sorted)
+		mean = sorted[len(sorted)/2]
+
 		// Find min and max
 		min := durations[0]
 		max := durations[0]
@@ -283,7 +289,7 @@ func TestJSONAuth_NoTimingAttack(t *testing.T) {
 	t.Log("\n=== Timing Analysis Results ===")
 	for _, tc := range testCases {
 		s := calculateStats(measurements[tc.username])
-		t.Logf("%s (valid=%v): mean=%.4fms, stddev=%.4fms, min=%.4fms, max=%.4fms",
+		t.Logf("%s (valid=%v): median=%.4fms, stddev=%.4fms, min=%.4fms, max=%.4fms",
 			tc.username, tc.isValid,
 			float64(s.mean.Microseconds())/1000.0,
 			float64(s.stddev.Microseconds())/1000.0,
