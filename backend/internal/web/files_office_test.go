@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gtsteffaniak/filebrowser/backend/pkg/settings"
@@ -22,9 +23,9 @@ func TestOfficeBaseFindsAnAddressOnlyOfficeCanRead(t *testing.T) {
 	defer files.Close()
 	other := httptest.NewServer(http.NotFoundHandler())
 	defer other.Close()
-	asked := 0
+	var asked atomic.Int32
 	office := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked++
+		asked.Add(1)
 		var ask struct{ URL, Token string }
 		if json.NewDecoder(r.Body).Decode(&ask) != nil || ask.Token == "" {
 			t.Error("the request is not signed")
@@ -42,17 +43,17 @@ func TestOfficeBaseFindsAnAddressOnlyOfficeCanRead(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, files.URL+"/", nil)
 
 	base, tried := officeBase(r, o, false)
-	if strings.TrimRight(base, "/") != files.URL || len(tried) != 2 {
+	if strings.TrimRight(base, "/") != files.URL || len(tried) != 0 {
 		t.Fatalf("got %q after %v", base, tried)
 	}
-	if n := asked; n != 2 {
+	if n := asked.Load(); n != 2 {
 		t.Fatalf("asked %d times", n)
 	}
-	if again, _ := officeBase(r, o, false); again != base || asked != 2 {
+	if again, _ := officeBase(r, o, false); again != base || asked.Load() != 2 {
 		t.Fatal("the address found is not kept")
 	}
 	r = httptest.NewRequest(http.MethodGet, other.URL+"/", nil)
-	if base, _ = officeBase(r, o, false); base != "" {
-		t.Fatalf("no address works, got %q", base)
+	if base, tried = officeBase(r, o, false); base != "" || len(tried) != 1 || !strings.HasSuffix(tried[0], "(refused)") {
+		t.Fatalf("no address works, got %q and %v", base, tried)
 	}
 }

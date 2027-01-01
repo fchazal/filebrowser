@@ -22,7 +22,8 @@ import (
 )
 
 type filesReach struct {
-	base  string // empty: no address works
+	base  string   // empty: no address works
+	tried []string // the addresses, with what happened at each one
 	until time.Time
 }
 
@@ -52,17 +53,18 @@ func filesProbeHandler(w http.ResponseWriter, r *http.Request, _ *Context) (int,
 	return 0, err
 }
 
-// officeReads asks OnlyOffice to convert the page above, and tells whether it came to read it.
-func officeReads(o *settings.OnlyOffice, base string) bool {
+// officeReads asks OnlyOffice to convert the page above. It returns nothing when OnlyOffice came to read it, or else what
+// happened: a connection that is dropped on the way is not the same problem as one that is refused.
+func officeReads(ctx context.Context, o *settings.OnlyOffice, base string) string {
 	raw := make([]byte, 20)
 	if _, err := rand.Read(raw); err != nil {
-		return false
+		return "not checked"
 	}
 	secret := hex.EncodeToString(raw)
 	hit := make(chan struct{})
 	filesProbes.Store(secret, hit)
 	defer filesProbes.Delete(secret)
-	ctx, stop := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, stop := context.WithTimeout(ctx, 8*time.Second)
 	defer stop()
 	done := make(chan struct{})
 	go func() {
@@ -92,17 +94,19 @@ func officeReads(o *settings.OnlyOffice, base string) bool {
 			}
 		}
 	}()
+	why := "refused"
 	select {
 	case <-hit:
-		return true
+		return ""
 	case <-ctx.Done():
+		why = "no answer"
 	case <-done:
 	}
 	select {
 	case <-hit:
-		return true
+		return ""
 	default:
-		return false
+		return why
 	}
 }
 
@@ -124,25 +128,64 @@ func officeBases(r *http.Request) []string {
 	return list
 }
 
-// officeBase returns the first address that OnlyOffice can read. The answer is kept for each set of addresses, so the
-// address of one person's browser is never used for somebody else who came by another one.
-func officeBase(r *http.Request, o *settings.OnlyOffice, again bool) (base string, tried []string) {
-	tried = officeBases(r)
-	key := strings.Join(append([]string{officeServer(o), o.Secret}, tried...), "\n")
-	known := func() (string, bool) {
-		v, ok := filesReached.Load(key)
-		if !ok || time.Now().After(v.(filesReach).until) {
-			return "", false
-		}
-		return v.(filesReach).base, true
+// officeFirst checks all the addresses together. The first one of the list that works is preferred: once another one works,
+// those before it have one more second.
+func officeFirst(o *settings.OnlyOffice, list []string) filesReach {
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	type answer struct {
+		at  int
+		why string
 	}
-	if b, ok := known(); ok && !again {
-		return b, tried
+	answers := make(chan answer, len(list))
+	for i, b := range list {
+		go func() { answers <- answer{i, officeReads(ctx, o, b)} }()
+	}
+	best, tried := -1, append([]string{}, list...)
+	var late <-chan time.Time
+	for range list {
+		select {
+		case a := <-answers:
+			if a.why != "" {
+				tried[a.at] += " (" + a.why + ")"
+			} else if best < 0 || a.at < best {
+				best = a.at
+			}
+		case <-late:
+			return filesReach{base: list[best]}
+		}
+		if best == 0 {
+			break
+		}
+		if best > 0 && late == nil {
+			late = time.After(time.Second)
+		}
+	}
+	if best < 0 {
+		return filesReach{tried: tried}
+	}
+	return filesReach{base: list[best]}
+}
+
+// officeBase returns the address that OnlyOffice can read, or else what happened at each one. The answer is kept for each
+// set of addresses, so the address of one person's browser is never used for somebody else who came by another one.
+func officeBase(r *http.Request, o *settings.OnlyOffice, again bool) (base string, tried []string) {
+	list := officeBases(r)
+	key := strings.Join(append([]string{officeServer(o), o.Secret}, list...), "\n")
+	known := func() (filesReach, bool) {
+		v, ok := filesReached.Load(key)
+		if !ok || again || time.Now().After(v.(filesReach).until) {
+			return filesReach{}, false
+		}
+		return v.(filesReach), true
+	}
+	if f, ok := known(); ok {
+		return f.base, f.tried
 	}
 	filesReachOne.Lock()
 	defer filesReachOne.Unlock()
-	if b, ok := known(); ok && !again {
-		return b, tried
+	if f, ok := known(); ok {
+		return f.base, f.tried
 	}
 	filesReached.Range(func(k, v any) bool {
 		if time.Now().After(v.(filesReach).until) {
@@ -150,13 +193,12 @@ func officeBase(r *http.Request, o *settings.OnlyOffice, again bool) (base strin
 		}
 		return true
 	})
-	for _, b := range tried {
-		if officeReads(o, b) {
-			filesReached.Store(key, filesReach{b, time.Now().Add(12 * time.Hour)})
-			return b, tried
-		}
+	f := officeFirst(o, list)
+	f.until = time.Now().Add(12 * time.Hour)
+	if f.base == "" {
+		f.until = time.Now().Add(10 * time.Second)
+		logger.Warningf("OnlyOffice cannot read the files of this server: %s", strings.Join(f.tried, ", "))
 	}
-	logger.Warningf("OnlyOffice cannot read the files of this server at any of these addresses: %s", strings.Join(tried, ", "))
-	filesReached.Store(key, filesReach{"", time.Now().Add(time.Minute)})
-	return "", tried
+	filesReached.Store(key, f)
+	return f.base, f.tried
 }

@@ -270,7 +270,8 @@ func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d 
 	shareToken := shareTokenForOnlyOffice(d)
 
 	// The address at which OnlyOffice really reaches this server
-	if base, _ := officeBase(r, &settings.Config.Integrations.OnlyOffice, false); base != "" {
+	base, tried := officeBase(r, &settings.Config.Integrations.OnlyOffice, false)
+	if base != "" {
 		r = r.WithContext(context.WithValue(r.Context(), officeBaseKey{}, base))
 	}
 
@@ -322,6 +323,12 @@ func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d 
 		clientConfig["token"] = signature
 	}
 
+	if base == "" { // after the signature: for the page, not for OnlyOffice
+		clientConfig["unreachable"] = []string{}
+		if d.User != nil && d.User.Permissions.Admin {
+			clientConfig["unreachable"] = tried
+		}
+	}
 	return RenderJSON(w, r, clientConfig)
 }
 

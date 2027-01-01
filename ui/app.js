@@ -488,9 +488,15 @@ function signIn() { if ($('sign')) return; closeAll(); mod('sign').then(m => $('
 let asking; function askPassword() { asking ||= mod('sign').then(m => m.linkPassword(lent)).then(() => { asking = 0; guest(); }).catch(fail); }
 const storage = () => api('GET', 'settings/sources').then(r => { const s = r[SRC]; if (s?.readOnly) Object.assign(can, { create: false, modify: false, delete: false }); if (s?.total) { disk = [s.usedAlt || s.used, s.total]; if (S.sig) nav(); } }).catch(() => {});
 async function editor(path, title) {
-  document.querySelectorAll('body>header,#nav,#work,#view').forEach(e => e.remove()); document.title = title || base(path); const e = document.createElement('div'); e.innerHTML = '<div id="editor"></div>'; document.body.append(e.firstChild);
-  const say = t => { $('editor').innerHTML = `<div class="empty"><div>${I('info')}<br><b>${h(t)}</b><p><a style="color:var(--accent)" href="${h((HASH ? HOME : BASE + 'files/' + encodeURIComponent(SRC)) + enc(up1(path)))}">Back to its folder</a></p></div></div>`; };
-  try { const c = await api('GET', 'office/config', { path, source: SRC, theme: isDark() ? 'dark' : 'light' }); await new Promise((ok, no) => { const s = document.createElement('script'); s.src = cfg.onlyOfficeUrl.replace(/\/$/, '') + '/web-apps/apps/api/documents/api.js'; s.onload = ok; s.onerror = () => no(new Error('OnlyOffice does not answer')); document.head.append(s); }); $('editor').innerHTML = '<div id="oo"></div>'; const people = HASH ? null : api('GET', 'office/users', { source: SRC }).catch(() => []);
+  document.querySelectorAll('body>header,#nav,#work,#view').forEach(e => e.remove()); document.title = title || base(path);
+  // The list is gone: its shortcuts, drops and menus must not run here
+  for (const n of ['pointerdown', 'keydown', 'dragover', 'dragleave', 'drop', 'contextmenu']) window.addEventListener(n, x => { x.stopImmediatePropagation(); if (/^d|^c/.test(n)) x.preventDefault(); }, true);
+  const e = document.createElement('div'); e.innerHTML = '<div id="editor"></div>'; document.body.append(e.firstChild);
+  const say = (t, more, go) => { $('editor').innerHTML = `<div class="empty"><div>${I('info')}<br><b>${h(t)}</b>${more ? `<p>${h(more)}</p>` : ''}<p>${go ? `<button class="pill o" id="anyway">${go}</button> &nbsp; ` : ''}<a style="color:var(--accent)" href="${h((HASH ? HOME : BASE + 'files/' + encodeURIComponent(SRC)) + enc(up1(path)))}">Back to its folder</a></p></div></div>`; };
+  try { const c = await api('GET', 'office/config', { path, source: SRC, theme: isDark() ? 'dark' : 'light' }); const shut = c.unreachable; delete c.unreachable;
+    // Without this, OnlyOffice shows "Loading" for minutes before it gives up
+    if (shut) await new Promise(ok => { say('OnlyOffice cannot reach this server', shut.length ? 'It tried ' + shut.join(' and ') + '. The server of OnlyOffice must be able to open one of these addresses.' : 'Tell the person who manages this server.', 'Open anyway'); $('anyway').onclick = ok; });
+    await new Promise((ok, no) => { const s = document.createElement('script'); s.src = cfg.onlyOfficeUrl.replace(/\/$/, '') + '/web-apps/apps/api/documents/api.js'; s.onload = ok; s.onerror = () => no(new Error('OnlyOffice does not answer')); document.head.append(s); }); $('editor').innerHTML = '<div id="oo"></div>'; const people = HASH ? null : api('GET', 'office/users', { source: SRC }).catch(() => []);
     // OnlyOffice never asks for the photos of the other people: they are given as soon as it is ready
     const events = { onDocumentReady: async () => { if (people) ed.setUsers({ c: 'info', users: await people }); } };
     const ed = new window.DocsAPI.DocEditor('oo', { ...c, events, type: 'desktop', width: '100%', height: '100%' }); } catch (x) { say(x.message); }
@@ -520,6 +526,6 @@ async function start() {
   await Promise.all([readStars().catch(() => {}), readColors().catch(() => {}), storage()]); readAddress(); history.replaceState(null, '', link()); crumbs(S.dir).slice(0, -1).forEach(f => S.open.add(f.id)); arrive();
 }
 // What others change (Samba, another device) appears by itself while the page is visible.
-const calm = () => !document.hidden && !busy && !drag && !$('dlg').open && $('view').hidden && !document.querySelector('.menu,#mq,#sign') && (SRC || (HASH && !DROP() && !ONE() && LINK.shareType !== undefined)) && $('nav');
+const calm = () => !document.hidden && !busy && !drag && !$('dlg').open && $('view')?.hidden && !document.querySelector('.menu,#mq,#sign') && (SRC || (HASH && !DROP() && !ONE() && LINK.shareType !== undefined)) && $('nav');
 setInterval(() => { if (calm() && S.view === 'files') load(true); }, 8000); document.addEventListener('visibilitychange', () => { if (calm()) load(true); });
 start();

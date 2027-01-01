@@ -337,7 +337,7 @@ func filesOfficeTestHandler(w http.ResponseWriter, r *http.Request, d *Context) 
 		switch *answer.Error {
 		case 0:
 			if base, tried := officeBase(r, &o, true); base == "" {
-				return say(false, "OnlyOffice answers, but it cannot open the files of this server at "+strings.Join(tried, " or ")+". On a private network, OnlyOffice needs ALLOW_PRIVATE_IP_ADDRESS=true")
+				return say(false, "OnlyOffice answers, but it cannot open the files of this server at "+strings.Join(tried, " or ")+". The server of OnlyOffice must be able to open one of these addresses. If it can, set ALLOW_PRIVATE_IP_ADDRESS=true there")
 			}
 			return say(true, strings.TrimSpace("OnlyOffice "+answer.Version)+" is connected, and can open your files")
 		case 6:
