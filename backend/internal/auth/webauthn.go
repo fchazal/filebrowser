@@ -7,30 +7,31 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/errors"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/ports"
 	"github.com/gtsteffaniak/filebrowser/backend/pkg/settings"
-	"github.com/gtsteffaniak/filebrowser/backend/internal/utils"
-	"github.com/gtsteffaniak/filebrowser/backend/internal/database/users"
 )
 
 type webAuthnSession struct {
 	SessionData *webauthn.SessionData
-	UserID      uint
+	UserID      uint64
+	Login       bool
 	ExpiresAt   time.Time
 }
 
 type WebAuthnService struct {
-	wa       *webauthn.WebAuthn
+	config   *webauthn.Config
 	users    ports.UserReader
 	sessions sync.Map
 	stopCh   chan struct{}
-	originMu sync.Mutex
 }
 
 var webAuthnInstance *WebAuthnService
@@ -47,13 +48,12 @@ func InitWebAuthn(users ports.UserReader) error {
 		return fmt.Errorf("webauthn config derivation failed: %w", err)
 	}
 
-	wa, err := webauthn.New(waCfg)
-	if err != nil {
+	if _, err = webauthn.New(waCfg); err != nil {
 		return fmt.Errorf("failed to initialize WebAuthn: %w", err)
 	}
 
 	webAuthnInstance = &WebAuthnService{
-		wa:     wa,
+		config: waCfg,
 		users:  users,
 		stopCh: make(chan struct{}),
 	}
@@ -69,24 +69,31 @@ func IsWebAuthnEnabled() bool {
 	return webAuthnInstance != nil
 }
 
-// EnsureOrigin dynamically adds the given origin to the allowed RP origins list.
-// This supports self-hosted deployments where the access domain may vary.
-func (s *WebAuthnService) EnsureOrigin(origin string) {
-	s.originMu.Lock()
-	defer s.originMu.Unlock()
-	for _, o := range s.wa.Config.RPOrigins {
-		if o == origin {
-			return
-		}
+// at returns the relying party for the address a request came to: one server can be reached at several names.
+// What is set in the configuration comes first.
+func (s *WebAuthnService) at(rpID, origin string) (*webauthn.WebAuthn, error) {
+	set := &settings.Config.Auth.Methods.PasskeyAuth
+	c := *s.config
+	if set.RPID == "" {
+		c.RPID = rpID
 	}
-	s.wa.Config.RPOrigins = append(s.wa.Config.RPOrigins, origin)
+	if len(set.RPOrigins) == 0 && !slices.Contains(c.RPOrigins, origin) {
+		c.RPOrigins = append(slices.Clone(c.RPOrigins), origin)
+	}
+	return webauthn.New(&c)
 }
 
-// EnsureRPID dynamically updates the relying party ID to match the request host.
-func (s *WebAuthnService) EnsureRPID(rpID string) {
-	s.originMu.Lock()
-	defer s.originMu.Unlock()
-	s.wa.Config.RPID = rpID
+// take gives a session once: it cannot be used again.
+func (s *WebAuthnService) take(sessionID string) (*webAuthnSession, error) {
+	v, ok := s.sessions.LoadAndDelete(sessionID)
+	if !ok {
+		return nil, errors.ErrPasskeyInvalidSession
+	}
+	sess, ok := v.(*webAuthnSession)
+	if !ok || time.Now().After(sess.ExpiresAt) {
+		return nil, errors.ErrPasskeyInvalidSession
+	}
+	return sess, nil
 }
 
 func generateSessionID() string {
@@ -108,89 +115,68 @@ func (s *WebAuthnService) userByID(id uint64) (*users.User, error) {
 	return &u, nil
 }
 
-func (s *WebAuthnService) BeginMFALogin(username, password string, rpID string) (sessionID string, assertion *protocol.CredentialAssertion, err error) {
-	id, resErr := users.ResolveUsernameToID(username)
-	if resErr != nil {
-		return "", nil, resErr
-	}
-	user, getErr := s.userByID(id)
-	passwordHash := utils.InvalidPasswordHash
-	if getErr == nil {
-		passwordHash = user.Password
-	}
-	// Always run password check to prevent timing-based username enumeration
-	if err = utils.CheckPwd(password, passwordHash); err != nil {
-		return "", nil, errors.ErrUnauthorized
-	}
-	if getErr != nil {
-		return "", nil, errors.ErrUnauthorized
-	}
-
-	if !user.HasPasskeyMFA() {
-		return "", nil, errors.ErrPasskeyNoCredential
-	}
-
-	var opts []webauthn.LoginOption
-	if rpID != "" {
-		opts = append(opts, webauthn.WithLoginRelyingPartyID(rpID))
-	}
-	assertion, sessionData, err := s.wa.BeginLogin(user, opts...)
+// BeginLogin asks for any passkey of this site. The passkey itself says whose it is, so no user name is needed.
+func (s *WebAuthnService) BeginLogin(rpID, origin string) (string, *protocol.CredentialAssertion, error) {
+	wa, err := s.at(rpID, origin)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to begin WebAuthn login: %w", err)
 	}
-
-	sessionID = generateSessionID()
-	s.sessions.Store(sessionID, &webAuthnSession{
-		SessionData: sessionData,
-		UserID:      uint(user.ID),
-		ExpiresAt:   time.Now().Add(5 * time.Minute),
-	})
-
+	assertion, sessionData, err := wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to begin WebAuthn login: %w", err)
+	}
+	sessionID := generateSessionID()
+	s.sessions.Store(sessionID, &webAuthnSession{SessionData: sessionData, Login: true, ExpiresAt: time.Now().Add(5 * time.Minute)})
 	return sessionID, assertion, nil
 }
 
-func (s *WebAuthnService) FinishMFALogin(sessionID string, r *http.Request) (*users.User, error) {
-	sessionVal, ok := s.sessions.Load(sessionID)
-	if !ok {
-		return nil, errors.ErrPasskeyInvalidSession
-	}
-	sess, ok := sessionVal.(*webAuthnSession)
-	if !ok {
-		return nil, errors.ErrPasskeyInvalidSession
-	}
-	defer s.sessions.Delete(sessionID)
-
-	if time.Now().After(sess.ExpiresAt) {
-		return nil, errors.ErrPasskeyInvalidSession
-	}
-
-	user, err := s.userByID(uint64(sess.UserID))
+// FinishLogin checks the answer of the passkey and returns its owner.
+func (s *WebAuthnService) FinishLogin(sessionID, rpID, origin string, r *http.Request) (*users.User, error) {
+	sess, err := s.take(sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("user not found: %w", err)
+		return nil, err
 	}
-
-	credential, err := s.wa.FinishLogin(user, *sess.SessionData, r)
+	if !sess.Login {
+		return nil, errors.ErrPasskeyInvalidSession
+	}
+	wa, err := s.at(rpID, origin)
+	if err != nil {
+		return nil, err
+	}
+	var user *users.User
+	_, credential, err := wa.FinishPasskeyLogin(func(_, handle []byte) (webauthn.User, error) {
+		id, idErr := strconv.ParseUint(string(handle), 10, 64)
+		if idErr != nil {
+			return nil, errors.ErrNotExist
+		}
+		u, getErr := s.userByID(id)
+		if getErr != nil {
+			return nil, getErr
+		}
+		user = u
+		return u, nil
+	}, *sess.SessionData, r)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errors.ErrPasskeyVerification, err)
 	}
-
-	credB64 := base64.RawURLEncoding.EncodeToString(credential.ID)
+	if user.LoginMethod != users.LoginMethodPassword {
+		return nil, errors.ErrWrongLoginMethod
+	}
+	id := base64.RawURLEncoding.EncodeToString(credential.ID)
 	for i := range user.PasskeyCredentials {
-		if user.PasskeyCredentials[i].ID == credB64 {
+		if user.PasskeyCredentials[i].ID == id {
 			users.UpdateCredentialFromLibrary(&user.PasskeyCredentials[i], credential)
-			return user, nil
 		}
 	}
-
 	return user, nil
 }
 
-func (s *WebAuthnService) BeginRegistration(user *users.User, rpID string) (sessionID string, creation *protocol.CredentialCreation, err error) {
-	var opts []webauthn.RegistrationOption
-	if rpID != "" {
-		opts = append(opts, webauthn.WithRegistrationRelyingPartyID(rpID))
+func (s *WebAuthnService) BeginRegistration(user *users.User, rpID, origin string) (sessionID string, creation *protocol.CredentialCreation, err error) {
+	wa, err := s.at(rpID, origin)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to begin WebAuthn registration: %w", err)
 	}
-	creation, sessionData, err := s.wa.BeginRegistration(user, opts...)
+	creation, sessionData, err := wa.BeginRegistration(user, webauthn.WithExclusions(webauthn.Credentials(user.WebAuthnCredentials()).CredentialDescriptors()))
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to begin WebAuthn registration: %w", err)
 	}
@@ -198,33 +184,27 @@ func (s *WebAuthnService) BeginRegistration(user *users.User, rpID string) (sess
 	sessionID = generateSessionID()
 	s.sessions.Store(sessionID, &webAuthnSession{
 		SessionData: sessionData,
-		UserID:      uint(user.ID),
+		UserID:      user.ID,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 	})
 
 	return sessionID, creation, nil
 }
 
-func (s *WebAuthnService) FinishRegistration(user *users.User, sessionID string, credentialName string, r *http.Request) error {
-	sessionVal, ok := s.sessions.Load(sessionID)
-	if !ok {
-		return errors.ErrPasskeyInvalidSession
+func (s *WebAuthnService) FinishRegistration(user *users.User, sessionID, credentialName, rpID, origin string, r *http.Request) error {
+	sess, err := s.take(sessionID)
+	if err != nil {
+		return err
 	}
-	sess, ok := sessionVal.(*webAuthnSession)
-	if !ok {
-		return errors.ErrPasskeyInvalidSession
-	}
-	defer s.sessions.Delete(sessionID)
-
-	if time.Now().After(sess.ExpiresAt) {
-		return errors.ErrPasskeyInvalidSession
-	}
-
-	if sess.UserID != uint(user.ID) {
+	if sess.Login || sess.UserID != user.ID {
 		return errors.ErrUnauthorized
 	}
 
-	credential, err := s.wa.FinishRegistration(user, *sess.SessionData, r)
+	wa, err := s.at(rpID, origin)
+	if err != nil {
+		return err
+	}
+	credential, err := wa.FinishRegistration(user, *sess.SessionData, r)
 	if err != nil {
 		return fmt.Errorf("failed to finish WebAuthn registration: %w", err)
 	}
@@ -293,7 +273,7 @@ func deriveWebAuthnConfig(cfg *settings.PasskeyAuthConfig) (*webauthn.Config, er
 		displayName = settings.Config.Frontend.Name
 	}
 	if displayName == "" {
-		displayName = "FileBrowser Quantum"
+		displayName = "Files"
 	}
 
 	origins := cfg.RPOrigins
@@ -315,7 +295,10 @@ func deriveWebAuthnConfig(cfg *settings.PasskeyAuthConfig) (*webauthn.Config, er
 		RPOrigins:             origins,
 		AttestationPreference: protocol.PreferNoAttestation,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			UserVerification: protocol.VerificationPreferred,
+			// A passkey replaces the user name and the password: it must know its owner, and check who holds it.
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			RequireResidentKey: protocol.ResidentKeyRequired(),
+			UserVerification:   protocol.VerificationRequired,
 		},
 	}, nil
 }

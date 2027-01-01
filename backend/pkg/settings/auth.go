@@ -185,9 +185,9 @@ type JwtAuthConfig struct {
 	Algorithm  string `json:"algorithm"` // JWT signing algorithm (HS256, HS384, HS512, RS256, ES256). Default is "HS256"
 }
 
-// PasskeyAuthConfig configures WebAuthn / Passkey authentication as a second factor.
+// PasskeyAuthConfig configures sign-in with a passkey, in place of the user name and password.
 type PasskeyAuthConfig struct {
-	Enabled         bool     `json:"enabled"`         // whether to enable passkey MFA
+	Enabled         bool     `json:"enabled"`         // sign-in with a passkey, in place of the user name and password (default: true). Needs HTTPS.
 	RPDisplayName   string   `json:"rpDisplayName"`   // the Relying Party display name (defaults to frontend name)
 	RPID            string   `json:"rpId"`            // the Relying Party ID; if empty, auto-derived from base URL host
 	RPOrigins       []string `json:"rpOrigins"`       // allowed origins; if empty, auto-derived from base URL

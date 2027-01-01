@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
-
 	"strings"
 
 	"github.com/gtsteffaniak/filebrowser/backend/internal/activity"
@@ -16,13 +14,10 @@ import (
 	"github.com/gtsteffaniak/filebrowser/backend/internal/state"
 )
 
-// @Summary Begin passkey MFA login
-// @Description Verifies the user's password and returns a WebAuthn assertion challenge for passkey MFA.
+// @Summary Begin passkey login
+// @Description Returns a WebAuthn assertion challenge. No user name is needed: the passkey knows its owner.
 // @Tags Auth
-// @Accept json
 // @Produce json
-// @Param username query string true "Username"
-// @Param X-Password header string true "URL-encoded password"
 // @Success 200 {object} map[string]interface{} "Passkey assertion options"
 // @Failure 403 {object} map[string]string "Forbidden"
 // @Router /api/auth/webauthn/begin-login [post]
@@ -31,23 +26,9 @@ func beginPasskeyLoginHandler(w http.ResponseWriter, r *http.Request, d *Context
 		return http.StatusForbidden, errors.ErrPasskeyNotEnabled
 	}
 
-	registerRequestOrigin(r)
-
-	username := r.URL.Query().Get("username")
-	password := r.Header.Get("X-Password")
-	password, err := url.QueryUnescape(password)
+	sessionID, assertion, err := auth.GetWebAuthn().BeginLogin(deriveRPID(r), webAuthnRequestOrigin(r))
 	if err != nil {
 		return http.StatusBadRequest, err
-	}
-
-	rpID := deriveRPID(r)
-	svc := auth.GetWebAuthn()
-	sessionID, assertion, err := svc.BeginMFALogin(username, password, rpID)
-	if err != nil {
-		if err == errors.ErrPasskeyNoCredential {
-			return http.StatusForbidden, err
-		}
-		return http.StatusForbidden, err
 	}
 
 	response := map[string]interface{}{
@@ -60,7 +41,7 @@ func beginPasskeyLoginHandler(w http.ResponseWriter, r *http.Request, d *Context
 	return http.StatusOK, json.NewEncoder(w).Encode(response)
 }
 
-// @Summary Finish passkey MFA login
+// @Summary Finish passkey login
 // @Description Verifies the WebAuthn assertion and returns a JWT token.
 // @Tags Auth
 // @Accept json
@@ -74,20 +55,22 @@ func finishPasskeyLoginHandler(w http.ResponseWriter, r *http.Request, d *Contex
 		return http.StatusForbidden, errors.ErrPasskeyNotEnabled
 	}
 
-	registerRequestOrigin(r)
-
 	sessionID := r.URL.Query().Get("session_id")
 	if sessionID == "" {
 		return http.StatusBadRequest, errors.ErrPasskeyInvalidSession
 	}
 
 	svc := auth.GetWebAuthn()
-	user, err := svc.FinishMFALogin(sessionID, r)
+	user, err := svc.FinishLogin(sessionID, deriveRPID(r), webAuthnRequestOrigin(r), r)
 	if err != nil {
 		return http.StatusForbidden, err
 	}
 	if err = state.UpdateUser(user, "", "PasskeyCredentials"); err != nil {
 		return http.StatusInternalServerError, err
+	}
+
+	if user.RequirePasswordChange {
+		return http.StatusForbidden, errors.ErrPasswordChangeRequired
 	}
 
 	d.User = user
@@ -111,17 +94,11 @@ func beginPasskeyRegistrationHandler(w http.ResponseWriter, r *http.Request, d *
 	if !auth.IsWebAuthnEnabled() {
 		return http.StatusForbidden, errors.ErrPasskeyNotEnabled
 	}
-	if d.User.LoginMethod == users.LoginMethodPassword && d.User.HasPasskeyMFA() {
-		if err := checkOtpActorPassword(r, d, d.User.Username); err != nil {
-			return http.StatusUnauthorized, err
-		}
+	if status, err := passkeyOwner(r, d); err != nil {
+		return status, err
 	}
 
-	registerRequestOrigin(r)
-
-	rpID := deriveRPID(r)
-	svc := auth.GetWebAuthn()
-	sessionID, creation, err := svc.BeginRegistration(d.User, rpID)
+	sessionID, creation, err := auth.GetWebAuthn().BeginRegistration(d.User, deriveRPID(r), webAuthnRequestOrigin(r))
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -150,13 +127,9 @@ func finishPasskeyRegistrationHandler(w http.ResponseWriter, r *http.Request, d 
 	if !auth.IsWebAuthnEnabled() {
 		return http.StatusForbidden, errors.ErrPasskeyNotEnabled
 	}
-	if d.User.LoginMethod == users.LoginMethodPassword && d.User.HasPasskeyMFA() {
-		if err := checkOtpActorPassword(r, d, d.User.Username); err != nil {
-			return http.StatusUnauthorized, err
-		}
+	if status, err := passkeyOwner(r, d); err != nil {
+		return status, err
 	}
-
-	registerRequestOrigin(r)
 
 	sessionID := r.URL.Query().Get("session_id")
 	credentialName := r.URL.Query().Get("name")
@@ -168,7 +141,7 @@ func finishPasskeyRegistrationHandler(w http.ResponseWriter, r *http.Request, d 
 	}
 
 	svc := auth.GetWebAuthn()
-	if err := svc.FinishRegistration(d.User, sessionID, credentialName, r); err != nil {
+	if err := svc.FinishRegistration(d.User, sessionID, credentialName, deriveRPID(r), webAuthnRequestOrigin(r), r); err != nil {
 		return http.StatusForbidden, err
 	}
 
@@ -251,13 +224,13 @@ func webAuthnRequestOrigin(r *http.Request) string {
 	return fmt.Sprintf("%s://%s", requestScheme(r), requestHost(r))
 }
 
-// registerRequestOrigin registers the request's origin and RP ID with the WebAuthn service.
-func registerRequestOrigin(r *http.Request) {
-	origin := webAuthnRequestOrigin(r)
-	rpID := deriveRPID(r)
-	svc := auth.GetWebAuthn()
-	if svc != nil {
-		svc.EnsureOrigin(origin)
-		svc.EnsureRPID(rpID)
+// passkeyOwner lets a user add a passkey only with the password: a passkey opens the account by itself.
+func passkeyOwner(r *http.Request, d *Context) (int, error) {
+	if d.User.LoginMethod != users.LoginMethodPassword {
+		return http.StatusForbidden, errors.ErrWrongLoginMethod
 	}
+	if err := checkOtpActorPassword(r, d, d.User.Username); err != nil {
+		return http.StatusUnauthorized, err
+	}
+	return 0, nil
 }
