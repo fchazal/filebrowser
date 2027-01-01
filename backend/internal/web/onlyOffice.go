@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -268,6 +269,12 @@ func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d 
 
 	shareToken := shareTokenForOnlyOffice(d)
 
+	// The address at which OnlyOffice really reaches this server
+	base, tried := officeBase(r, &settings.Config.Integrations.OnlyOffice, false)
+	if base != "" {
+		r = r.WithContext(context.WithValue(r.Context(), officeBaseKey{}, base))
+	}
+
 	// Build view URL that OnlyOffice server will use to fetch the file
 	documentURL := buildOnlyOfficeViewURL(r, source, providedPath, d.FileInfo.Hash, viewToken, d.Token, shareToken)
 
@@ -316,13 +323,25 @@ func onlyofficeClientConfigGetHandler(w http.ResponseWriter, r *http.Request, d 
 		clientConfig["token"] = signature
 	}
 
+	if base == "" { // after the signature: for the page, not for OnlyOffice
+		clientConfig["unreachable"] = []string{}
+		if d.User != nil && d.User.Permissions.Admin {
+			clientConfig["unreachable"] = tried
+		}
+	}
 	return RenderJSON(w, r, clientConfig)
 }
 
+// officeBaseKey carries the address found by officeBase.
+type officeBaseKey struct{}
+
 // onlyOfficeFileBrowserBaseURL returns the base URL OnlyOffice uses to reach FileBrowser.
-// Priority: http.internalUrl → http.externalUrl → incoming request (with trustProxyHeaders).
+// Priority: the address that was checked → http.internalUrl → http.externalUrl → incoming request (with trustProxyHeaders).
 // The result always ends with a single trailing slash when a base path is configured.
 func onlyOfficeFileBrowserBaseURL(r *http.Request) string {
+	if base, ok := r.Context().Value(officeBaseKey{}).(string); ok && base != "" {
+		return base
+	}
 	for _, configured := range []string{
 		settings.Config.Http.InternalUrl,
 		settings.Config.Http.ExternalUrl,

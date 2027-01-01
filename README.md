@@ -167,8 +167,11 @@ integrations:
     secret: the-same-secret
 ```
 
-In `config.yaml`, under `http`, also set `internalUrl` to the address of Files as seen from OnlyOffice, for example `http://files:8080`.
-If both are on a private network, OnlyOffice needs `ALLOW_PRIVATE_IP_ADDRESS=true`.
+OnlyOffice must also be able to reach Files, and it can run on another server. Files finds the right address by itself: it asks OnlyOffice to try `http.internalUrl` and `http.externalUrl` of `config.yaml`, then the address in your browser, and uses
+the first one that works. **Test the connection** tells you when none does.
+The document travels from Files to the server of OnlyOffice, not through your browser: if Files is only on a VPN such as
+Tailscale, the server of OnlyOffice must be on it too. Some versions of OnlyOffice also need `ALLOW_PRIVATE_IP_ADDRESS=true` there.
+
 Documents then open in their own tab, with your name, your photo and the same light or dark theme, and the **New** button offers a document, a spreadsheet and a presentation.
 
 ## How it works
